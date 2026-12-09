@@ -1,0 +1,5 @@
+2026-12-09 12:48:51,044 [INFO] Connecting to 149.154.175.53:443/TcpFull...
+2026-12-09 12:48:51,241 [INFO] Connection to 149.154.175.53:443/TcpFull complete!
+2026-12-09 12:48:52,534 [INFO] Connected as Музыкальный бот (@apexmusic12) ID=8465396669
+2026-12-09 12:48:53,042 [INFO] PyTgCalls 3.0 voice streamer with Queue engine started!
+2026-12-09 12:48:54,061 [INFO] 127.0.0.1 [09/Dec/2026:12:48:53 +0200] "GET /resolve_channel?q=-1003485951568 HTTP/1.1" 404 247 "-" "-"

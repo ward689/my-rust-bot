@@ -33,6 +33,25 @@ fn main() {
 async fn async_main() {
     log::info!("Starting Apex Moderation Bot...");
 
+    tokio::spawn(async {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let port = std::env::var("PORT").unwrap_or_else(|_| "10000".to_string());
+        let listener = TcpListener::bind(format!("0.0.0.0:{}", port))
+            .await
+            .expect("Failed to bind port");
+
+        loop {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK";
+                    let _ = socket.write_all(response.as_bytes()).await;
+                });
+            }
+        }
+    });
+
     let cfg = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {

@@ -1,4 +1,4 @@
-FROM rust:1.83-slim as builder
+FROM rust:slim as builder
 
 WORKDIR /app
 RUN apt-get update && apt-get install -y pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*

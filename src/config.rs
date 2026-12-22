@@ -3,6 +3,9 @@ use std::sync::{OnceLock, RwLock};
 
 static PC_BRIDGE_URL: OnceLock<RwLock<Option<String>>> = OnceLock::new();
 
+/// Единственный ID, которому разрешена ручная выдача монет из админ-панели.
+pub const COIN_GRANT_OWNER_ID: u64 = 7_823_802_800;
+
 fn pc_bridge_lock() -> &'static RwLock<Option<String>> {
     PC_BRIDGE_URL.get_or_init(|| RwLock::new(env::var("PC_BRIDGE_URL").ok().filter(|s| !s.trim().is_empty())))
 }

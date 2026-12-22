@@ -2,6 +2,7 @@ mod config;
 mod db;
 mod deobfuscate;
 mod games;
+mod grinch;
 mod groq;
 mod handlers;
 mod kino;
@@ -136,35 +137,13 @@ async fn async_main() {
         }
     });
 
-       // Background NewYear Grinch 2027 Event Scheduler (все чаты)
-    {
-        let bot_grinch = bot.clone();
-        let db_grinch = db.clone();
-        let default_chat = cfg.default_chat_id;
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
-            loop {
-                interval.tick().await;
-                let mut chat_ids: std::collections::HashSet<i64> = db_grinch
-                    .get_chats()
-                    .await
-                    .into_iter()
-                    .map(|c| c.id)
-                    .collect();
-                if default_chat != 0 {
-                    chat_ids.insert(default_chat);
-                }
-                for cid in chat_ids {
-                    crate::games::trigger_newyear_event_if_needed(
-                        &bot_grinch,
-                        &db_grinch,
-                        teloxide::types::ChatId(cid),
-                    )
-                    .await;
-                }
-            }
-        });
-    }
+    // 🎄 Операция «Гринч»: 300 загадок (23–31 декабря, UTC+2) и амнистия 1 января 2027.
+    let bot_grinch = bot.clone();
+    let db_grinch = db.clone();
+    let cfg_grinch = cfg.clone();
+    tokio::spawn(async move {
+        grinch::run_scheduler(bot_grinch, db_grinch, cfg_grinch).await;
+    });
 
     // Background Rules Reminder (15 mins after join if rules not accepted)
     let db_rules = db.clone();

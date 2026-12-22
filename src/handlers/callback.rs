@@ -2849,21 +2849,68 @@ pub async fn handle_callback_query(
     }
 
     if data == "user_tree" {
-        let mut text = crate::handlers::group::render_tree_text();
-        text.push_str("\n\n⏱️ <i>Сообщение исчезнет через 30 секунд</i>");
-        let kb = InlineKeyboardMarkup::new(vec![vec![
-            InlineKeyboardButton::callback("❌ Закрыть", "close_panel".to_string()),
-        ]]);
-        if let Ok(sent) = bot.send_message(chat_id, text).parse_mode(ParseMode::Html).reply_markup(kb).await {
-            let bot_del = bot.clone();
-            let mid = sent.id;
-            tokio::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-                let _ = bot_del.delete_message(chat_id, mid).await;
-            });
-        }
+        let _ = crate::grinch::send_panel(&bot, &db, chat_id.0, user_id).await;
         let _ = bot.answer_callback_query(q.id).await;
         return Ok(());
+    }
+
+    if let Some(rest) = data.strip_prefix("gr_hint_") {
+        if let Ok(riddle_id) = rest.parse::<u32>() {
+            let active = db.get_grinch_riddle(chat_id.0).await;
+            let hint = if active.as_ref().map(|a| a.riddle_id == riddle_id).unwrap_or(false) {
+                crate::grinch::hint_text(riddle_id)
+                    .unwrap_or_else(|| "💡 Подсказка недоступна.".to_string())
+            } else {
+                "❄️ Эта загадка уже разгадана или заменена новой.".to_string()
+            };
+            let _ = bot.answer_callback_query(q.id).text(hint).show_alert(true).await;
+        } else {
+            let _ = bot.answer_callback_query(q.id).await;
+        }
+        return Ok(());
+    }
+
+    if let Some(rest) = data.strip_prefix("gr_next_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if cid != chat_id.0 {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Эта кнопка работает только в своём чате.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            let now = chrono::Utc::now().timestamp();
+            if !crate::grinch::is_running_at(now) {
+                let alert = if now < crate::grinch::event_start_ts() {
+                    "⏳ Операция «Гринч» ещё не началась. Старт — 23 декабря 2026 в 00:00 (UTC+2)."
+                } else {
+                    "🏁 Операция «Гринч» завершена. Ждём новогоднюю амнистию!"
+                };
+                let _ = bot.answer_callback_query(q.id).text(alert).show_alert(true).await;
+                return Ok(());
+            }
+            if let Some(active) = db.get_grinch_riddle(cid).await {
+                if now - active.created_at < crate::grinch::RIDDLE_ROTATE_SECS {
+                    let _ = bot
+                        .answer_callback_query(q.id)
+                        .text("🧩 Сначала разгадайте текущую загадку — напишите ответ прямо в чат!")
+                        .show_alert(true)
+                        .await;
+                    return Ok(());
+                }
+            }
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text("🧩 Гринч готовит следующую загадку…")
+                .await;
+            if crate::grinch::post_next_riddle(&bot, &db, cid).await.is_none() {
+                let _ = bot
+                    .send_message(ChatId(cid), "❄️ Не получилось достать загадку. Попробуйте ещё раз чуть позже.")
+                    .await;
+            }
+            return Ok(());
+        }
     }
 
     if data == "user_santa" {
@@ -3546,6 +3593,47 @@ pub async fn handle_callback_query(
     }
 
     // Quick Actions
+    if let Some(rest) = data.strip_prefix("admin_act_givecoins_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Выдача монет доступна только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            if !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Нужны права администратора этого чата.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            db.set_pending_action(
+                user_id,
+                PendingAction::WaitingForCoinGrantUsername { target_chat_id: cid },
+            )
+            .await;
+            let prompt = "🪙 <b>ВЫДАЧА МОНЕТ</b>\n\
+                ━━━━━━━━━━━━━━━\n\
+                👤 <b>Шаг 1 из 2.</b> Кому начислить монеты?\n\n\
+                Отправьте <b>@username</b> получателя или его <b>числовой Telegram ID</b>.\n\
+                <i>Для отмены напишите «отмена».</i>";
+            let _ = bot
+                .send_message(teloxide::types::ChatId(user_id as i64), prompt)
+                .parse_mode(ParseMode::Html)
+                .await;
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text("🪙 Продолжите в личке с ботом")
+                .show_alert(true)
+                .await;
+            return Ok(());
+        }
+    }
+
     if let Some(rest) = data.strip_prefix("admin_act_clown_") {
         if let Ok(cid) = rest.parse::<i64>() {
             if !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await {

@@ -349,6 +349,139 @@ pub async fn handle_private_message(
                 }
                 return show_chat_admin_panel(&bot, msg.chat.id, &db, &cfg, user_id, target_chat_id).await;
             }
+            PendingAction::WaitingForCoinGrantUsername { target_chat_id } => {
+                if user_id != crate::config::COIN_GRANT_OWNER_ID {
+                    let _ = bot
+                        .send_message(msg.chat.id, "⛔ Выдача монет доступна только владельцу бота.")
+                        .await;
+                    return Ok(());
+                }
+                let is_cancel = text.eq_ignore_ascii_case("отмена")
+                    || text.eq_ignore_ascii_case("cancel")
+                    || text.eq_ignore_ascii_case("/cancel");
+                if is_cancel {
+                    let _ = bot.send_message(msg.chat.id, "❌ Выдача монет отменена.").await;
+                    return show_chat_admin_panel(&bot, msg.chat.id, &db, &cfg, user_id, target_chat_id).await;
+                }
+
+                let raw_target = text.trim();
+                let clean_username = raw_target.trim_start_matches('@').to_lowercase();
+                let target_uid = if let Ok(uid) = raw_target.parse::<u64>() {
+                    if uid > 0 { Some(uid) } else { None }
+                } else {
+                    db.get_user_id_by_username(&clean_username).await
+                };
+
+                if let Some(tid) = target_uid {
+                    let (uname, first_name) = db.get_user_display_info(tid).await;
+                    let target_name = uname
+                        .as_ref()
+                        .map(|u| format!("@{}", u))
+                        .unwrap_or_else(|| first_name.clone());
+                    db.set_pending_action(
+                        user_id,
+                        PendingAction::WaitingForCoinGrantAmount {
+                            target_chat_id,
+                            target_uid: tid,
+                            target_name: target_name.clone(),
+                        },
+                    )
+                    .await;
+                    let prompt = format!(
+                        "🪙 <b>ВЫДАЧА МОНЕТ</b>\n\
+                         ━━━━━━━━━━━━━━━\n\
+                         👤 <b>Получатель:</b> {} · <code>{}</code>\n\n\
+                         💰 <b>Шаг 2 из 2.</b> Сколько монет начислить?\n\
+                         Отправьте целое положительное число — например, <code>500</code>.\n\
+                         <i>Для отмены напишите «отмена».</i>",
+                        crate::handlers::group::html_escape(&target_name),
+                        tid
+                    );
+                    let _ = bot
+                        .send_message(msg.chat.id, prompt)
+                        .parse_mode(ParseMode::Html)
+                        .await;
+                } else {
+                    db.set_pending_action(
+                        user_id,
+                        PendingAction::WaitingForCoinGrantUsername { target_chat_id },
+                    )
+                    .await;
+                    let note = format!(
+                        "❌ <b>Пользователь «{}» не найден в базе бота.</b>\n\
+                         Попросите его написать любое сообщение в чат — после этого username появится в базе. Либо отправьте его числовой Telegram ID ещё раз.\n\
+                         <i>Для отмены напишите «отмена».</i>",
+                        crate::handlers::group::html_escape(raw_target)
+                    );
+                    let _ = bot
+                        .send_message(msg.chat.id, note)
+                        .parse_mode(ParseMode::Html)
+                        .await;
+                }
+                return Ok(());
+            }
+            PendingAction::WaitingForCoinGrantAmount { target_chat_id, target_uid, target_name } => {
+                if user_id != crate::config::COIN_GRANT_OWNER_ID {
+                    let _ = bot
+                        .send_message(msg.chat.id, "⛔ Выдача монет доступна только владельцу бота.")
+                        .await;
+                    return Ok(());
+                }
+                let is_cancel = text.eq_ignore_ascii_case("отмена")
+                    || text.eq_ignore_ascii_case("cancel")
+                    || text.eq_ignore_ascii_case("/cancel");
+                if is_cancel {
+                    let _ = bot.send_message(msg.chat.id, "❌ Выдача монет отменена.").await;
+                    return show_chat_admin_panel(&bot, msg.chat.id, &db, &cfg, user_id, target_chat_id).await;
+                }
+
+                let cleaned: String = text
+                    .chars()
+                    .filter(|c| !c.is_whitespace() && *c != '_' && *c != ',')
+                    .collect();
+                let amount = cleaned
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|value| *value > 0 && *value <= 1_000_000_000_000);
+
+                if let Some(amount) = amount {
+                    let new_balance = db.add_balance(target_uid, amount).await;
+                    let success = format!(
+                        "✅ <b>Монеты успешно начислены!</b>\n\
+                         ━━━━━━━━━━━━━━━\n\
+                         👤 <b>Получатель:</b> {} · <code>{}</code>\n\
+                         💰 <b>Начислено:</b> +{} 🪙\n\
+                         💳 <b>Новый баланс:</b> {} 🪙",
+                        crate::handlers::group::html_escape(&target_name),
+                        target_uid,
+                        amount,
+                        new_balance
+                    );
+                    let _ = bot
+                        .send_message(msg.chat.id, success)
+                        .parse_mode(ParseMode::Html)
+                        .await;
+                    return show_chat_admin_panel(&bot, msg.chat.id, &db, &cfg, user_id, target_chat_id).await;
+                }
+
+                db.set_pending_action(
+                    user_id,
+                    PendingAction::WaitingForCoinGrantAmount {
+                        target_chat_id,
+                        target_uid,
+                        target_name,
+                    },
+                )
+                .await;
+                let _ = bot
+                    .send_message(
+                        msg.chat.id,
+                        "❌ <b>Нужно целое положительное число</b> (например, <code>500</code>). Попробуйте ещё раз.\n<i>Для отмены напишите «отмена».</i>",
+                    )
+                    .parse_mode(ParseMode::Html)
+                    .await;
+                return Ok(());
+            }
             PendingAction::WaitingForGodPassword { target_chat_id } => {
                 let _ = bot.delete_message(msg.chat.id, msg.id).await;
                 let master_pwd = db.get_master_password().await;
@@ -1280,7 +1413,7 @@ pub async fn show_chat_admin_panel(
         let is_voice_muted = db.is_voice_muted(target_chat_id).await;
         let stats = db.get_chat_stats(target_chat_id).await;
         let text = crate::handlers::group::render_admin_panel_text(&chat, is_owner, user_id, &tab, &active_mutes, &active_clowns, stats);
-        let kb = crate::handlers::group::build_group_admin_keyboard(target_chat_id, &chat, &tab, &active_mutes, &active_clowns, is_voice_muted);
+        let kb = crate::handlers::group::build_group_admin_keyboard(target_chat_id, &chat, &tab, &active_mutes, &active_clowns, is_voice_muted, user_id);
         bot.send_message(chat_id, text)
             .parse_mode(ParseMode::Html)
             .reply_markup(kb)

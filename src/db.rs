@@ -138,6 +138,8 @@ pub enum PendingAction {
     WaitingForAdWhitelistAdd { target_chat_id: i64 },
     WaitingForAdWhitelistDel { target_chat_id: i64 },
     WaitingForCaptchaTarget { target_chat_id: i64 },
+    WaitingForCoinGrantUsername { target_chat_id: i64 },
+    WaitingForCoinGrantAmount { target_chat_id: i64, target_uid: u64, target_name: String },
     WaitingForCustomAiRules { target_chat_id: i64 },
     WaitingForAiTestPhrase { target_chat_id: i64 },
     WaitingForAiWhitelistWords { target_chat_id: i64 },
@@ -392,6 +394,31 @@ pub struct SantaGiftDrop {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GrinchRiddleState {
+    pub riddle_id: u32,
+    pub created_at: i64,
+    pub message_id: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct GrinchSolveResult {
+    pub riddle_id: u32,
+    pub correct_answer: String,
+    pub reward_points: u32,
+    pub reward_coins: i64,
+    pub message_id: i32,
+    pub player_solved: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AmnestyStats {
+    pub warned_users_cleared: usize,
+    pub warns_cleared: usize,
+    pub restrictions_cleared: usize,
+    pub mutes_cleared: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppData {
     pub owners: Vec<u64>,
     pub admins: HashMap<u64, AdminUser>,
@@ -560,6 +587,18 @@ pub struct AppData {
     pub active_santa_riddles: HashMap<i64, ActiveSantaRiddle>,
     #[serde(skip)]
     pub active_santa_gifts: HashMap<String, SantaGiftDrop>,
+    #[serde(default)]
+    pub grinch_active: HashMap<i64, GrinchRiddleState>,
+    #[serde(default)]
+    pub grinch_used: HashMap<i64, Vec<u32>>,
+    #[serde(default)]
+    pub grinch_solved: HashMap<u64, u32>,
+    #[serde(default)]
+    pub grinch_announced: HashSet<i64>,
+    #[serde(default)]
+    pub grinch_last_post: HashMap<i64, i64>,
+    #[serde(default)]
+    pub grinch_amnesty_2027_done: bool,
 }
 
 fn default_ai_mem_limit() -> usize {
@@ -687,6 +726,12 @@ impl Default for AppData {
             winter_finale_sent: HashSet::new(),
             active_santa_riddles: HashMap::new(),
             active_santa_gifts: HashMap::new(),
+            grinch_active: HashMap::new(),
+            grinch_used: HashMap::new(),
+            grinch_solved: HashMap::new(),
+            grinch_announced: HashSet::new(),
+            grinch_last_post: HashMap::new(),
+            grinch_amnesty_2027_done: false,
         }
     }
 }
@@ -3528,5 +3573,180 @@ impl Database {
             self.save().await;
         }
         inserted
+    }
+
+    // ==========================================
+    // 🎄 GRINCH EVENT (DEC 23 - DEC 31, 2026)
+    // ==========================================
+
+    /// Выдаёт случайную загадку, которую этот чат ещё не получал.
+    /// Когда все 300 использованы, мешок начинается заново.
+    pub async fn allocate_grinch_riddle(&self, chat_id: i64, total: u32) -> Option<u32> {
+        use rand::seq::SliceRandom;
+        let riddle_id = {
+            let mut d = self.data.write().await;
+            let used = d.grinch_used.entry(chat_id).or_default();
+            if used.len() >= total as usize {
+                used.clear();
+            }
+            let candidates: Vec<u32> = (1..=total).filter(|id| !used.contains(id)).collect();
+            let chosen = *candidates.choose(&mut rand::thread_rng())?;
+            used.push(chosen);
+            chosen
+        };
+        self.save().await;
+        Some(riddle_id)
+    }
+
+    pub async fn get_grinch_riddle(&self, chat_id: i64) -> Option<GrinchRiddleState> {
+        let d = self.data.read().await;
+        d.grinch_active.get(&chat_id).cloned()
+    }
+
+    pub async fn set_grinch_riddle(&self, chat_id: i64, state: GrinchRiddleState, posted_at: i64) {
+        {
+            let mut d = self.data.write().await;
+            d.grinch_active.insert(chat_id, state);
+            d.grinch_last_post.insert(chat_id, posted_at);
+        }
+        self.save().await;
+    }
+
+    pub async fn get_grinch_last_post_ts(&self, chat_id: i64) -> i64 {
+        let d = self.data.read().await;
+        d.grinch_last_post.get(&chat_id).copied().unwrap_or(0)
+    }
+
+    pub async fn get_grinch_issued_count(&self, chat_id: i64) -> usize {
+        let d = self.data.read().await;
+        d.grinch_used.get(&chat_id).map(|v| v.len()).unwrap_or(0)
+    }
+
+    pub async fn get_grinch_solved_count(&self, user_id: u64) -> u32 {
+        let d = self.data.read().await;
+        d.grinch_solved.get(&user_id).copied().unwrap_or(0)
+    }
+
+    pub async fn get_grinch_leaderboard(
+        &self,
+        limit: usize,
+    ) -> Vec<(u64, u32, Option<String>, Option<String>)> {
+        let d = self.data.read().await;
+        let mut out: Vec<_> = d
+            .grinch_solved
+            .iter()
+            .filter(|(_, &solved)| solved > 0)
+            .map(|(&uid, &solved)| {
+                (
+                    uid,
+                    solved,
+                    d.user_usernames.get(&uid).cloned(),
+                    d.user_first_names.get(&uid).cloned(),
+                )
+            })
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        out.truncate(limit);
+        out
+    }
+
+    /// Проверяет ответ на активную загадку чата. При успехе начисляет награду
+    /// и снимает загадку с игрового стола. Работает только внутри окна ивента.
+    pub async fn try_solve_grinch_riddle(
+        &self,
+        chat_id: i64,
+        user_id: u64,
+        text: &str,
+    ) -> Option<GrinchSolveResult> {
+        let now = chrono::Utc::now().timestamp();
+        if !crate::grinch::is_running_at(now) || text.trim().is_empty() {
+            return None;
+        }
+
+        let result = {
+            let mut d = self.data.write().await;
+            let active = d.grinch_active.get(&chat_id).cloned()?;
+            let riddle = crate::grinch::riddle(active.riddle_id)?;
+            if !crate::grinch::check_answer(active.riddle_id, text) {
+                return None;
+            }
+
+            let (reward_points, reward_coins) = crate::grinch::reward_for(riddle.level);
+            d.grinch_active.remove(&chat_id);
+
+            let player_solved = {
+                let entry = d.grinch_solved.entry(user_id).or_insert(0);
+                *entry = entry.saturating_add(1);
+                *entry
+            };
+
+            let pts = d.winter_points.entry(user_id).or_insert(0);
+            *pts = pts.saturating_add(reward_points);
+
+            let balance = d.balances.get(&user_id).copied().unwrap_or(100);
+            d.balances.insert(user_id, balance + reward_coins);
+
+            GrinchSolveResult {
+                riddle_id: active.riddle_id,
+                correct_answer: riddle.a.first().cloned().unwrap_or_default(),
+                reward_points,
+                reward_coins,
+                message_id: active.message_id,
+                player_solved,
+            }
+        };
+        self.save().await;
+        Some(result)
+    }
+
+    pub async fn is_grinch_announced(&self, chat_id: i64) -> bool {
+        let d = self.data.read().await;
+        d.grinch_announced.contains(&chat_id)
+    }
+
+    pub async fn mark_grinch_announced(&self, chat_id: i64) {
+        {
+            let mut d = self.data.write().await;
+            d.grinch_announced.insert(chat_id);
+        }
+        self.save().await;
+    }
+
+    pub async fn is_grinch_amnesty_done(&self) -> bool {
+        let d = self.data.read().await;
+        d.grinch_amnesty_2027_done
+    }
+
+    /// Одноразовая новогодняя амнистия 1 января 2027.
+    /// Обнуляет варны и временные ограничения, но НЕ трогает баны
+    /// (`global_banned_users` и баны в Telegram остаются как есть).
+    pub async fn grant_new_year_amnesty_2027(&self) -> AmnestyStats {
+        let now = chrono::Utc::now().timestamp();
+        let mut d = self.data.write().await;
+        let stats = AmnestyStats {
+            warned_users_cleared: d.warns.len(),
+            warns_cleared: d.warns.values().map(|w| w.count as usize).sum(),
+            mutes_cleared: d
+                .active_mutes
+                .values()
+                .filter(|(_, until)| *until == 0 || *until > now)
+                .count(),
+            restrictions_cleared: d.active_mutes.len()
+                + d.clown_mode.len()
+                + d.polite_mode.len()
+                + d.voice_ban.len()
+                + d.sticker_ban.len(),
+        };
+        d.warns.clear();
+        d.active_mutes.clear();
+        d.clown_mode.clear();
+        d.polite_mode.clear();
+        d.voice_ban.clear();
+        d.sticker_ban.clear();
+        d.grinch_active.clear();
+        d.grinch_amnesty_2027_done = true;
+        drop(d);
+        self.save().await;
+        stats
     }
 }

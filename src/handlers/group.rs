@@ -224,6 +224,26 @@ pub async fn handle_group_message(
         }
     }
 
+    // 🎄 Grinch event: accept the first correct answer typed in the chat.
+    if let Some(from_user) = msg.from.as_ref() {
+        if !from_user.is_bot {
+            if let Some(solved) = db.try_solve_grinch_riddle(chat_id, from_user.id.0, raw_text).await {
+                let user_str = format_user(from_user);
+                let riddle = crate::grinch::riddle(solved.riddle_id);
+                if solved.message_id != 0 {
+                    let edited = crate::grinch::render_solved_riddle_message(&user_str, &solved, riddle);
+                    let _ = bot
+                        .edit_message_text(msg.chat.id, MessageId(solved.message_id), edited)
+                        .parse_mode(ParseMode::Html)
+                        .reply_markup(InlineKeyboardMarkup::default())
+                        .await;
+                }
+                let win_msg = crate::grinch::render_solved_message(&user_str, &solved, riddle);
+                let _ = bot.send_message(msg.chat.id, win_msg).parse_mode(ParseMode::Html).await;
+            }
+        }
+    }
+
     // Direct insult check to Apex (only if starts with "апекс " or "apex ")
     let lower_text = raw_text.to_lowercase();
     if lower_text.starts_with("апекс ") || lower_text.starts_with("apex ") {
@@ -478,7 +498,25 @@ pub async fn handle_group_message(
             if !btns_c.is_empty() {
                 ctx_parts.push(format!("Кнопки: {}", btns_c.join(" | ")));
             }
+            if let Some(reply) = msg.reply_to_message() {
+                if let Some(reply_text) = reply.text().or_else(|| reply.caption()) {
+                    let short_reply: String = reply_text.chars().take(300).collect();
+                    ctx_parts.push(format!("Сообщение, на которое отвечают: {}", short_reply));
+                }
+            }
+            let recent_ctx = get_chat_context(cid.0, None);
+            if !recent_ctx.is_empty() {
+                ctx_parts.push(format!(
+                    "Последние сообщения чата (только для понимания контекста):\n{}",
+                    recent_ctx.join("\n")
+                ));
+            }
             let vision_extra_ctx = ctx_parts.join("\n");
+            let log_content_c = if cap_c.is_empty() {
+                format!("[Медиа: {}]", desc)
+            } else {
+                format!("[Медиа: {}] | Подпись: {}", desc, cap_c)
+            };
 
             tokio::spawn(async move {
                 log::info!("Apex Vision: scanning media '{}' from {}", desc, sender_str);
@@ -561,9 +599,9 @@ pub async fn handle_group_message(
                                             || reason_low.contains("реклам"))
                                         && !["порн", "генитал", "обнаж", "интим", "расчлен", "кров", "суицид"].iter().any(|k| reason_low.contains(k));
                                     let min_vis_conf = if is_trusted_vis || trust_vis >= 85 {
-                                        0.94
+                                        0.98
                                     } else if is_severe_ai_verdict(&verdict.severity) {
-                                        0.85
+                                        0.97
                                     } else {
                                         0.90
                                     };
@@ -626,7 +664,7 @@ pub async fn handle_group_message(
                                                 severity: &verdict.severity,
                                                 user_id: from_uid.map(|u| u.0).unwrap_or(0),
                                                 user_html: &sender_str,
-                                                message_text: &format!("[Медиа: {}]", desc),
+                                                message_text: &log_content_c,
                                                 reason: &verdict.reason,
                                                 confidence: verdict.confidence,
                                                 action_taken: &action_taken_str,
@@ -1145,13 +1183,29 @@ pub async fn handle_group_message(
                                         let min_conf = groq::confidence_threshold(chat.ai_sensitivity);
                                         let ai_prov = db.get_ai_provider().await;
                                         let local_mdl = db.get_local_ai_model().await;
-                                        if let Ok(verdict) = groq::inspect_voice_transcript_with_split(
+                                        let reply_quote = msg.reply_to_message().and_then(|r| r.text().or_else(|| r.caption()));
+                                        let mut voice_ctx = get_chat_context(chat_id, reply_quote);
+                                        voice_ctx.push(format!("Отправитель голосового: {}", format_user(user)));
+                                        let feedback_ex = db.get_ai_feedback_examples().await;
+                                        let voice_opts = groq::AiInspectOptions {
+                                            provider: &ai_prov,
+                                            local_model: &local_mdl,
+                                            sensitivity: chat.ai_sensitivity,
+                                            chat_context: &voice_ctx,
+                                            custom_rules: &chat.custom_ai_rules,
+                                            whitelist_words: &chat.custom_ai_whitelist_words,
+                                            feedback_examples: &feedback_ex,
+                                            double_judge: chat.ai_double_judge,
+                                            cat_drugs: &chat.ai_cat_drugs,
+                                            cat_nazism: &chat.ai_cat_nazism,
+                                            cat_ads: &chat.ai_cat_ads,
+                                            cat_nsfw: &chat.ai_cat_nsfw,
+                                        };
+                                        if let Ok(verdict) = groq::inspect_voice_transcript_with_options(
                                             &http_client,
                                             &cfg.groq_api_key,
                                             &check_text,
-                                            chat.ai_sensitivity,
-                                            &ai_prov,
-                                            &local_mdl,
+                                            &voice_opts,
                                         ).await {
                                             if verdict.violation && verdict.confidence >= min_conf && !is_bot_admin {
                                                 let media_noun = if is_video_note { "Видео-кружочек" } else { "Голосовое сообщение" };
@@ -1284,7 +1338,7 @@ pub async fn handle_group_message(
                     return Ok(());
                 }
                 ActionType::Tree => {
-                    handle_tree_command(&bot, &msg).await?;
+                    handle_tree_command(&bot, &msg, &db, from_user.id.0).await?;
                     return Ok(());
                 }
                 ActionType::Cookie => {
@@ -2439,7 +2493,7 @@ pub async fn handle_group_help_or_start(
             let is_voice_muted = db.is_voice_muted(chat_id).await;
             let stats = db.get_chat_stats(chat_id).await;
             let text = render_admin_panel_text(&chat, is_owner, user_id, &tab, &active_mutes, &active_clowns, stats);
-            let keyboard = build_group_admin_keyboard(chat_id, &chat, &tab, &active_mutes, &active_clowns, is_voice_muted);
+            let keyboard = build_group_admin_keyboard(chat_id, &chat, &tab, &active_mutes, &active_clowns, is_voice_muted, user_id);
             let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await;
         } else {
             let text = format!(
@@ -2690,7 +2744,7 @@ pub fn render_help_users_text() -> String {
     • <code>/game</code> — Змейка 🐍 и Кости 🎲 | <code>/war @user</code> — дуэль ⚔️\n\
     • <code>/merry @user</code> / <code>/divorce</code> — свадьба и развод 💍💔\n\
     • <code>/crush @user</code> — симпатия 💘 | <code>/anon [текст]</code> — анонимка 💌\n\
-    • <code>/glass @user</code> — зеркало 1м 🪞 | <code>/cookie</code> 🥠 | <code>/tree</code> 🎄</blockquote>\n\
+    • <code>/glass @user</code> — зеркало 1м 🪞 | <code>/cookie</code> 🥠 | <code>/grinch</code> 🎄 — операция «Гринч»</blockquote>\n\
     ⚡ <b>Экстренный вызов:</b> <code>!админ</code> или <code>/report</code> <i>(в reply)</i>".to_string()
 }
 
@@ -2859,6 +2913,7 @@ pub fn build_group_admin_keyboard(
     active_mutes: &[(u64, String, i64)],
     active_clowns: &[(u64, i64, Option<String>, String)],
     is_voice_muted: bool,
+    viewer_id: u64,
 ) -> InlineKeyboardMarkup {
     let mut rows = Vec::new();
 
@@ -2953,6 +3008,11 @@ pub fn build_group_admin_keyboard(
                 InlineKeyboardButton::callback("🚨 Штрафбат (Все)", format!("admin_tab_mutes_{}", chat_id)),
                 voice_btn,
             ]);
+            if viewer_id == crate::config::COIN_GRANT_OWNER_ID {
+                rows.push(vec![
+                    InlineKeyboardButton::callback("🪙 Выдать монеты", format!("admin_act_givecoins_{}", chat_id)),
+                ]);
+            }
             rows.push(vec![
                 InlineKeyboardButton::callback("🤡 Клоун-мод", format!("admin_act_clown_{}", chat_id)),
                 InlineKeyboardButton::callback("👑 Дворянин", format!("admin_act_polite_{}", chat_id)),
@@ -4069,7 +4129,7 @@ pub async fn refresh_admin_panel(
     let is_voice_muted = db.is_voice_muted(group_chat_id).await;
     let stats = db.get_chat_stats(group_chat_id).await;
     let text = render_admin_panel_text(&chat, is_owner, user_id, &tab, &active_mutes, &active_clowns, stats);
-    let kb = build_group_admin_keyboard(group_chat_id, &chat, &tab, &active_mutes, &active_clowns, is_voice_muted);
+    let kb = build_group_admin_keyboard(group_chat_id, &chat, &tab, &active_mutes, &active_clowns, is_voice_muted, user_id);
     if let Err(e) = bot.edit_message_text(panel_chat_id, message_id, text)
         .parse_mode(ParseMode::Html)
         .reply_markup(kb)
@@ -4097,7 +4157,7 @@ pub fn render_user_menu_text(user: &teloxide::types::User) -> String {
         <blockquote>🎮 <b>Игры, Движ и Звуковые мемы</b>\n\
         • <code>/game</code> — Змейка 🐍 / Кости 🎲 | <code>/war @user</code> — дуэль ⚔️\n\
         • <code>апекс снежок @user</code> ❄️ | <code>/merry</code> 💍 | <code>/crush</code> 💘\n\
-        • <code>/anon</code> 💌 | <code>/glass</code> 🪞 | <code>/cookie</code> 🥠 | <code>/tree</code> 🎄\n\
+        • <code>/anon</code> 💌 | <code>/glass</code> 🪞 | <code>/cookie</code> 🥠 | <code>/grinch</code> 🎄 — операция «Гринч»\n\
         • <code>/sfx</code>: <code>bruh</code> · <code>airhorn</code> · <code>fart</code> · <code>bass</code> 🔊</blockquote>\n\
         🛡️ <b>Админам:</b> <code>/settings</code> или <code>апекс</code>\n\
         👇 <i>Быстрый запуск по кнопкам ниже:</i>",
@@ -4109,7 +4169,7 @@ pub fn build_group_user_keyboard(chat_id: i64) -> InlineKeyboardMarkup {
     InlineKeyboardMarkup::new(vec![
         vec![
             InlineKeyboardButton::callback("🥠 Печенье 2027", "user_cookie".to_string()),
-            InlineKeyboardButton::callback("🎄 Ёлка и Гринч", "user_tree".to_string()),
+            InlineKeyboardButton::callback("🎄 Операция «Гринч»", "user_tree".to_string()),
         ],
         vec![
             InlineKeyboardButton::callback("🎧 Муз. Плеер", "user_track_help".to_string()),
@@ -4132,38 +4192,6 @@ pub fn build_group_user_keyboard(chat_id: i64) -> InlineKeyboardMarkup {
             InlineKeyboardButton::callback("🔐 Панель управления", format!("admin_login_{}", chat_id)),
         ],
     ])
-}
-
-pub fn render_tree_text() -> String {
-    let now = Utc::now().timestamp();
-    let event_start = chrono::NaiveDate::from_ymd_opt(2026, 12, 15)
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .map(|dt| dt.and_utc().timestamp())
-        .unwrap_or(1797292800);
-
-    let diff = event_start - now;
-    let countdown_str = if diff > 0 {
-        let days = diff / 86400;
-        let hours = (diff % 86400) / 3600;
-        let mins = (diff % 3600) / 60;
-        format!("<b>{} дн. {} ч. {} мин.</b>", days, hours, mins)
-    } else {
-        "🔥 <b>ИВЕНТ НАЧАЛСЯ! ГРИНЧ УКРАЛ ЁЛКУ!</b>".to_string()
-    };
-
-    format!(
-        "🎄 <b>НОВОГОДНЯЯ ЁЛКА · ГРИНЧ 2027</b> ❄️\n\
-        ━━━━━━━━━━━━━━━\n\
-        ╭ 🌲 <b>Статус:</b> В безопасности на главной площади\n\
-        ├ ⏳ <b>До старта ивента:</b> {}\n\
-        ╰ 📅 <b>Начало операции:</b> 15 декабря 2026 (00:00 UTC)\n\n\
-        <blockquote>📜 <b>Сюжет и награды:</b>\n\
-        • 😈 <b>15 Декабря:</b> Гринч похитит праздничную ёлку чата!\n\
-        • 🎁 <b>15–25 Декабря:</b> квесты всей группой на спасение шаров, гирлянд и подарков.\n\
-        • 🕊️ <b>31 Декабря 00:00:</b> Новогодняя амнистия! Сгорят все муты, варны и баны за период с 15 по 31 декабря.</blockquote>\n\
-        ❄️ <i>Готовьтесь к спасению Нового Года всей командой!</i>",
-        countdown_str
-    )
 }
 
 pub fn render_santa_text_with_stats(
@@ -4211,12 +4239,13 @@ pub fn render_santa_text() -> String {
     render_santa_text_with_stats(0, &[])
 }
 
-pub async fn handle_tree_command(bot: &Bot, msg: &Message) -> ResponseResult<()> {
-    let text = render_tree_text();
-    let kb = InlineKeyboardMarkup::new(vec![vec![
-        InlineKeyboardButton::callback("❌ Закрыть", "close_panel".to_string()),
-    ]]);
-    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await;
+pub async fn handle_tree_command(
+    bot: &Bot,
+    msg: &Message,
+    db: &Database,
+    user_id: u64,
+) -> ResponseResult<()> {
+    let _ = crate::grinch::send_panel(bot, db, msg.chat.id.0, user_id).await;
     Ok(())
 }
 
@@ -8443,6 +8472,23 @@ mod tests {
         assert!(is_severe_ai_verdict("nazism_or_drugs"));
         assert!(!is_severe_ai_verdict("delete_only"));
         assert!(!is_severe_ai_verdict("none"));
+    }
+
+    #[test]
+    fn test_coin_grant_button_is_only_for_owner_id() {
+        let chat = ManagedChat::default();
+        let owner_kb = build_group_admin_keyboard(
+            1,
+            &chat,
+            "actions",
+            &[],
+            &[],
+            false,
+            crate::config::COIN_GRANT_OWNER_ID,
+        );
+        let other_kb = build_group_admin_keyboard(1, &chat, "actions", &[], &[], false, 12345);
+        assert!(format!("{:?}", owner_kb).contains("admin_act_givecoins_1"));
+        assert!(!format!("{:?}", other_kb).contains("admin_act_givecoins_"));
     }
 
     #[test]

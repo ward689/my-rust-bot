@@ -402,7 +402,14 @@ pub fn parse_apex_command(text: &str) -> Option<ParsedCommand> {
         });
     }
 
-    if lower == "/tree" || lower == "/елка" || lower == "/ёлка" {
+    if lower == "/tree"
+        || lower == "/елка"
+        || lower == "/ёлка"
+        || lower == "/grinch"
+        || lower == "/гринч"
+        || lower == "гринч"
+        || lower == "grinch"
+    {
         return Some(ParsedCommand {
             action: ActionType::Tree,
             target_username: None,
@@ -1190,7 +1197,7 @@ pub fn parse_apex_command(text: &str) -> Option<ParsedCommand> {
                 target_id,
             })
         }
-        "елка" | "ёлка" | "tree" => Some(ParsedCommand {
+        "елка" | "ёлка" | "tree" | "grinch" | "гринч" => Some(ParsedCommand {
             action: ActionType::Tree,
             target_username: None,
             target_id: None,

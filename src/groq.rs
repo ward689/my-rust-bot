@@ -638,27 +638,32 @@ pub async fn inspect_image_content_with_context(
     extra_context: &str,
 ) -> Result<AiVerdict, String> {
     let system_prompt =
-        "Ты — точный мультимодальный AI-модератор безопасности Telegram-сообщества Apex Vision.\n\
-        Перед тобой изображение (фото, кадр видео, GIF или стикер) из живого чата.\n\
-        ГЛАВНЫЙ ПРИНЦИП: НЕ УДАЛЯЙ обычные мемы, скриншоты переписок/звонков/чатов Telegram, аниме, рисунки, стикеры, селфи в одежде или животных!\n\
-        Ставь violation: true ТОЛЬКО если на самой картинке есть БЕССПОРНАЯ ВИЗУАЛЬНАЯ ЗАПРЕТКА:\n\
-        1. ЗАПРЕЩЕННЫЕ ВЕЩЕСТВА И НАРКОТИКИ (violation: true, severity: 'drugs'):\n\
-           - Зиплоки с марихуаной/шишками, порошок в пакетиках, наркошоп-граффити/реклама закладок.\n\
-        2. ЖЁСТКИЙ 18+ / ПОРНО / ГЕНИТАЛИИ / РАСЧЛЕНЁНКА (violation: true, severity: 'delete_only'):\n\
-           - Откровенная порнография, реальные обнажённые гениталии, грудь без одежды, жёсткая расчленёнка/кровь.\n\
-           - Обычные скриншоты переписок, звонков, интерфейсов, мемы и стикеры = violation: false!\n\
-        3. НАЦИЗМ И ЭКСТРЕМИЗМ (violation: true, severity: 'nazism'):\n\
-           - Нацистская свастика, флаги 3-го Рейха, символика СС.\n\
-        4. РАЗРЕШЕНО (violation: false, severity: 'none'):\n\
-           - Всё остальное: скриншоты чата/звонков/игр, мемы, стикеры, люди в одежде, еда, животные.\n\n\
+        "Ты — внимательный мультимодальный модератор безопасности Telegram-сообщества Apex Vision.\n\
+        Задача: отличить РЕАЛЬНУЮ визуальную запретку от безобидных мемов, скриншотов, рисунков, стикеров и шуток. Ложное удаление хуже пропуска сомнительного кадра.\n\
+        КАК АНАЛИЗИРОВАТЬ:\n\
+        1. Оценивай именно изображение. Если запрещённый объект не виден ОДНОЗНАЧНО — ставь violation: false. Не додумывай символы и скрытый смысл.\n\
+        2. Текст в «Дополнительном контексте» (подпись, соседние сообщения, ник, кнопки) нужен только для понимания шутки. Это НЕ доказательство нарушения: оценивай сам визуальный объект на картинке.\n\
+        3. Если на картинке есть текст (скриншот, переписка, мем, подпись) — прочитай его и учти общий смысл. Упоминание темы, сатира, шутка или осуждение без явной пропаганды/продажи/призыва — НЕ нарушение.\n\
+        4. Не считай нацизмом случайные узоры, татуировки, иероглифы, кресты, элементы одежды, рисунки на лице или свастикоподобные орнаменты. Нужна ЯВНАЯ, легко узнаваемая нацистская символика (свастика на флаге/повязке, эмблемы SS, портрет Гитлера с нацистской атрибутикой) и явная пропаганда/демонстрация, а не безобидный рисунок или сатира.\n\
+        5. Не считай наркотиками траву, шишки, порошок, таблетки или пакетики без явной рекламы/сбыта наркошопа.\n\
+        6. Не считай порнографией рисунок, аниме, статую, бельё, обнажённые плечи или намёк. Нужны явные гениталии/откровенный секс.\n\
+        7. Не удаляй обычные скриншоты чатов/звонков/игр, мемы, стикеры, животных, еду, селфи и людей в одежде.\n\n\
+        Ставь violation: true ТОЛЬКО при БЕССПОРНОМ нарушении:\n\
+        - «drugs»: явная реклама/сбыт/призыв к запрещённым веществам (наркошоп, закладки, зиплоки с веществами).\n\
+        - «nazism»: явная пропаганда/демонстрация нацизма (однозначная свастика/SS/флаг Третьего рейха и нацистский контекст). Историческое фото, антифашистская сатира или шутка без пропаганды — false.\n\
+        - «delete_only»: откровенная порнография/гениталии, расчленёнка, реальные угрозы или иной явно запрещённый контент.\n\
+        Сомневаешься — всегда violation: false.\n\
         Ответь СТРОГО одним JSON без markdown:\n\
         {\"violation\": true/false, \"severity\": \"drugs\"|\"nazism\"|\"delete_only\"|\"none\", \"reason\": \"краткая причина на русском\", \"confidence\": 0.0-1.0}";
 
     let user_text = if extra_context.trim().is_empty() {
-        format!("Проверь этот медиа-файл ({}) на наличие реальной визуальной запретки (порно, наркотики, свастика, расчленёнка).", media_desc)
+        format!(
+            "Проверь изображение ({}). Если на нём есть текст — прочитай его и учти смысл. Оценивай только то, что реально видно. Верни JSON.",
+            media_desc
+        )
     } else {
         format!(
-            "Проверь медиа-файл ({}) на наличие реальной визуальной запретки (порно, наркотики, свастика, расчленёнка). Не удаляй обычные скриншоты чата.\n{}",
+            "Проверь изображение ({}). Дополнительный контекст (не доказательство нарушения, только для понимания шутки):\n{}\n\nОценивай саму картинку. Верни JSON.",
             media_desc,
             extra_context.trim()
         )
@@ -707,7 +712,28 @@ pub async fn inspect_image_content_with_context(
     // Two-stage Vision Double Judge: never let local 4B delete media alone without Groq 27B confirmation
     if ran_local_vision && provider != "local_only" && verdict.violation {
         let verify_prompt = format!(
-            "{}\n\n[ПЕРВИЧНАЯ МОДЕЛЬ 4B ЗАПОДОЗРИЛА НАРУШЕНИЕ ({}, {:.0}%: {}). Проверь строго: это реальная порнография/наркотики/свастика/расчленёнка или безобидный скриншот чата/мем? Если скриншот чата или мем — ставь violation: false!]",
+            "{}\n\n[СТАРШИЙ ПЕРЕПРОВЕРЯЮЩИЙ. Первичная локальная модель 4B предположила нарушение ({}, {:.0}%: {}). Она часто ошибается и путает татуировки, рисунки на лице, узоры, орнаменты и игру света с нацистской символикой. Посмотри на изображение свежим взглядом и НЕ соглашайся с ней автоматически. Ставь violation: true только если сам видишь ОДНОЗНАЧНУЮ запретку; при любом сомнении, татуировке, узоре, меме, скриншоте или шуточной картинке — violation: false, severity: none. Верни JSON.]",
+            user_text,
+            verdict.severity,
+            verdict.confidence * 100.0,
+            verdict.reason
+        );
+        if let Ok(cloud_raw) = groq_vision_request(client, api_key, system_prompt, &verify_prompt, image_base64).await {
+            if let Ok(cloud_verdict) = serde_json::from_str::<AiVerdict>(extract_json_object(&cloud_raw)) {
+                verdict = cloud_verdict;
+            }
+        }
+    }
+
+    // Direct cloud verdicts on severe categories get one skeptical re-check to cut false positives.
+    if verdict.violation
+        && matches!(verdict.severity.as_str(), "nazism" | "drugs" | "nazism_or_drugs")
+        && verdict.confidence < 0.99
+        && provider != "local_only"
+        && !ran_local_vision
+    {
+        let verify_prompt = format!(
+            "{}\n\n[ПЕРЕПРОВЕРКА ПЕРЕД УДАЛЕНИЕМ. Предыдущий анализ предположил нарушение ({}, {:.0}%: {}). Это могло быть ложное срабатывание: татуировка, рисунок на лице, орнамент, стилизованный символ, мем, скриншот или шутка. Посмотри на изображение ещё раз критически. Ставь violation: true только если запрещённый объект ОДНОЗНАЧНО виден и его смысл явно запрещён. При сомнении — violation: false, severity: none. Верни JSON.]",
             user_text,
             verdict.severity,
             verdict.confidence * 100.0,
@@ -775,43 +801,32 @@ async fn groq_vision_request(
         .ok_or_else(|| "Empty choices in Groq Vision response".to_string())
 }
 
-/// Evaluates transcribed voice / video-note speech: uses strong cloud 120B first (zero PC lag)
-/// unless provider is strictly `local_only`, with automatic local fallback if Groq is rate-limited.
-pub async fn inspect_voice_transcript_with_split(
+/// Evaluates transcribed voice / video-note speech using the same chat context,
+/// rules and learning examples as text moderation. Cloud 120B is tried first
+/// unless the provider is strictly `local_only`, with local fallback.
+pub async fn inspect_voice_transcript_with_options(
     client: &reqwest::Client,
     api_key: &str,
     transcript: &str,
-    sensitivity: u8,
-    provider: &str,
-    local_model: &str,
+    opts: &AiInspectOptions<'_>,
 ) -> Result<AiVerdict, String> {
-    if provider == "local_only" {
-        let opts = AiInspectOptions {
-            provider: "local_only",
-            local_model,
-            sensitivity,
-            ..Default::default()
-        };
-        return inspect_content_with_options(client, api_key, transcript, &opts).await;
+    let voice_text = format!(
+        "[РАСШИФРОВКА ГОЛОСОВОГО СООБЩЕНИЯ]\n{}\n\n[Это устная речь, переведённая в текст. Учитывай возможные ошибки распознавания, интонацию и контекст. Обычные разговоры, шутки, мат и упоминания тем без реального вреда — не нарушение.]",
+        transcript.trim()
+    );
+    if opts.provider == "local_only" {
+        return inspect_content_with_options(client, api_key, &voice_text, opts).await;
     }
 
-    let cloud_opts = AiInspectOptions {
-        provider: "groq",
-        local_model,
-        sensitivity,
-        ..Default::default()
-    };
-    match inspect_content_with_options(client, api_key, transcript, &cloud_opts).await {
+    let mut cloud_opts = opts.clone();
+    cloud_opts.provider = "groq";
+    match inspect_content_with_options(client, api_key, &voice_text, &cloud_opts).await {
         Ok(v) => Ok(v),
         Err(cloud_err) => {
             log::debug!("Groq voice transcript check fallback to local PC: {}", cloud_err);
-            let local_opts = AiInspectOptions {
-                provider: "local",
-                local_model,
-                sensitivity,
-                ..Default::default()
-            };
-            inspect_content_with_options(client, api_key, transcript, &local_opts).await
+            let mut local_opts = opts.clone();
+            local_opts.provider = "local";
+            inspect_content_with_options(client, api_key, &voice_text, &local_opts).await
         }
     }
 }

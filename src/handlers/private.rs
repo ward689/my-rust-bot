@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::db::{Database, ManagedChat, PendingAction};
+use crate::db::{AdminEconomyOp, Database, ManagedChat, PendingAction};
 use teloxide::prelude::*;
 use teloxide::types::{ChatId, InlineKeyboardButton, InlineKeyboardMarkup, Message, ParseMode};
 
@@ -481,6 +481,254 @@ pub async fn handle_private_message(
                     .parse_mode(ParseMode::Html)
                     .await;
                 return Ok(());
+            }
+            PendingAction::WaitingForAdminEconomyTarget { target_chat_id, op } => {
+                if user_id != crate::config::COIN_GRANT_OWNER_ID {
+                    let _ = bot
+                        .send_message(msg.chat.id, "⛔ Операция доступна только владельцу бота.")
+                        .await;
+                    return Ok(());
+                }
+                let is_cancel = text.eq_ignore_ascii_case("отмена")
+                    || text.eq_ignore_ascii_case("cancel")
+                    || text.eq_ignore_ascii_case("/cancel");
+                if is_cancel {
+                    let _ = bot.send_message(msg.chat.id, "❌ Операция отменена.").await;
+                    return show_chat_admin_panel(&bot, msg.chat.id, &db, &cfg, user_id, target_chat_id).await;
+                }
+
+                let raw_target = text.trim();
+                let clean_username = raw_target.trim_start_matches('@').to_lowercase();
+                let target_uid = if let Ok(uid) = raw_target.parse::<u64>() {
+                    if uid > 0 { Some(uid) } else { None }
+                } else {
+                    db.get_user_id_by_username(&clean_username).await
+                };
+                let Some(tid) = target_uid else {
+                    db.set_pending_action(
+                        user_id,
+                        PendingAction::WaitingForAdminEconomyTarget { target_chat_id, op },
+                    )
+                    .await;
+                    let note = format!(
+                        "❌ <b>Пользователь «{}» не найден в базе бота.</b>\n\
+                         Попросите его написать любое сообщение в чат или отправьте числовой Telegram ID ещё раз.\n\
+                         <i>Для отмены напишите «отмена».</i>",
+                        crate::handlers::group::html_escape(raw_target)
+                    );
+                    let _ = bot
+                        .send_message(msg.chat.id, note)
+                        .parse_mode(ParseMode::Html)
+                        .await;
+                    return Ok(());
+                };
+
+                let (uname, first_name) = db.get_user_display_info(tid).await;
+                let target_name = uname
+                    .as_ref()
+                    .map(|u| format!("@{}", u))
+                    .unwrap_or_else(|| first_name.clone());
+
+                if op == AdminEconomyOp::GiveTitle {
+                    let owned = db.get_snow_titles(tid).await;
+                    let mut defs: Vec<crate::snowshop::SnowTitleDef> =
+                        crate::snowshop::TITLES.to_vec();
+                    if let Some(advent) =
+                        crate::snowshop::title_info(crate::snowshop::ADVENT_TITLE_KEY)
+                    {
+                        defs.push(advent);
+                    }
+                    let mut rows: Vec<Vec<InlineKeyboardButton>> = Vec::new();
+                    for chunk in defs.chunks(2) {
+                        let mut row = Vec::new();
+                        for title in chunk {
+                            let mark = if owned.iter().any(|key| key == title.key) {
+                                "✅ "
+                            } else {
+                                ""
+                            };
+                            row.push(InlineKeyboardButton::callback(
+                                format!("{}{}", mark, title.label),
+                                format!(
+                                    "admin_give_title_{}_{}_{}",
+                                    tid, target_chat_id, title.key
+                                ),
+                            ));
+                        }
+                        rows.push(row);
+                    }
+                    rows.push(vec![InlineKeyboardButton::callback(
+                        "⬅️ В панель",
+                        format!("admin_tab_actions_{}", target_chat_id),
+                    )]);
+                    let prompt = format!(
+                        "🎖 <b>ВЫДАЧА ТИТУЛА</b>\n\
+                         ━━━━━━━━━━━━━━━\n\
+                         👤 <b>Получатель:</b> {} · <code>{}</code>\n\n\
+                         Выбери титул для выдачи:",
+                        crate::handlers::group::html_escape(&target_name),
+                        tid
+                    );
+                    let _ = bot
+                        .send_message(msg.chat.id, prompt)
+                        .parse_mode(ParseMode::Html)
+                        .reply_markup(InlineKeyboardMarkup::new(rows))
+                        .await;
+                    return Ok(());
+                }
+
+                let action_label = match op {
+                    AdminEconomyOp::TakeCoins => "Сколько монет списать?",
+                    AdminEconomyOp::GiveSnowflakes => "Сколько снежинок выдать?",
+                    AdminEconomyOp::TakeSnowflakes => "Сколько снежинок списать?",
+                    AdminEconomyOp::GiveTitle => "Выберите титул кнопкой ниже.",
+                };
+                db.set_pending_action(
+                    user_id,
+                    PendingAction::WaitingForAdminEconomyAmount {
+                        target_chat_id,
+                        target_uid: tid,
+                        target_name: target_name.clone(),
+                        op,
+                    },
+                )
+                .await;
+                let prompt = format!(
+                    "🛠 <b>ШАГ 2 ИЗ 2</b>\n\
+                     ━━━━━━━━━━━━━━━\n\
+                     👤 <b>Получатель:</b> {} · <code>{}</code>\n\n\
+                     {}\n\
+                     Отправьте целое положительное число — например, <code>500</code>.\n\
+                     <i>Для отмены напишите «отмена».</i>",
+                    crate::handlers::group::html_escape(&target_name),
+                    tid,
+                    action_label
+                );
+                let _ = bot
+                    .send_message(msg.chat.id, prompt)
+                    .parse_mode(ParseMode::Html)
+                    .await;
+                return Ok(());
+            }
+            PendingAction::WaitingForAdminEconomyAmount {
+                target_chat_id,
+                target_uid,
+                target_name,
+                op,
+            } => {
+                if user_id != crate::config::COIN_GRANT_OWNER_ID {
+                    let _ = bot
+                        .send_message(msg.chat.id, "⛔ Операция доступна только владельцу бота.")
+                        .await;
+                    return Ok(());
+                }
+                let is_cancel = text.eq_ignore_ascii_case("отмена")
+                    || text.eq_ignore_ascii_case("cancel")
+                    || text.eq_ignore_ascii_case("/cancel");
+                if is_cancel {
+                    let _ = bot.send_message(msg.chat.id, "❌ Операция отменена.").await;
+                    return show_chat_admin_panel(&bot, msg.chat.id, &db, &cfg, user_id, target_chat_id).await;
+                }
+                if op == AdminEconomyOp::GiveTitle {
+                    let _ = bot
+                        .send_message(msg.chat.id, "🎖 Для выдачи титула выберите его кнопкой из списка выше.")
+                        .await;
+                    return Ok(());
+                }
+
+                let cleaned: String = text
+                    .chars()
+                    .filter(|c| !c.is_whitespace() && *c != '_' && *c != ',')
+                    .collect();
+                let max_amount: i64 = match op {
+                    AdminEconomyOp::GiveSnowflakes | AdminEconomyOp::TakeSnowflakes => {
+                        1_000_000_000
+                    }
+                    _ => 1_000_000_000_000,
+                };
+                let amount = cleaned
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|value| *value > 0 && *value <= max_amount);
+
+                let Some(amount) = amount else {
+                    db.set_pending_action(
+                        user_id,
+                        PendingAction::WaitingForAdminEconomyAmount {
+                            target_chat_id,
+                            target_uid,
+                            target_name,
+                            op,
+                        },
+                    )
+                    .await;
+                    let _ = bot
+                        .send_message(
+                            msg.chat.id,
+                            "❌ <b>Нужно целое положительное число.</b> Попробуйте ещё раз.\n<i>Для отмены напишите «отмена».</i>",
+                        )
+                        .parse_mode(ParseMode::Html)
+                        .await;
+                    return Ok(());
+                };
+
+                let safe_target_name = crate::handlers::group::html_escape(&target_name);
+                let result_text = match op {
+                    AdminEconomyOp::TakeCoins => {
+                        if db.deduct_coins(target_uid, amount).await {
+                            let new_balance = db.get_user_coins(target_uid).await;
+                            format!(
+                                "✅ <b>Монеты списаны!</b>\n\
+                                 👤 {} · <code>{}</code>\n\
+                                 ➖ Списано: {} 🪙\n\
+                                 💳 Остаток: {} 🪙",
+                                safe_target_name, target_uid, amount, new_balance
+                            )
+                        } else {
+                            let current = db.get_user_coins(target_uid).await;
+                            format!(
+                                "❌ <b>Недостаточно монет.</b> У {} только {} 🪙 — ничего не списано.",
+                                safe_target_name, current
+                            )
+                        }
+                    }
+                    AdminEconomyOp::GiveSnowflakes => {
+                        db.add_winter_points(target_uid, amount as u32).await;
+                        let balance = db.get_snow_balance(target_uid).await;
+                        format!(
+                            "✅ <b>Снежинки начислены!</b>\n\
+                             👤 {} · <code>{}</code>\n\
+                             ❄️ Начислено: +{} ❄️\n\
+                             💳 Снежный баланс: {} ❄️",
+                            safe_target_name, target_uid, amount, balance
+                        )
+                    }
+                    AdminEconomyOp::TakeSnowflakes => {
+                        if let Some(balance) =
+                            db.try_spend_snowflakes(target_uid, amount as u32).await
+                        {
+                            format!(
+                                "✅ <b>Снежинки списаны!</b>\n\
+                                 👤 {} · <code>{}</code>\n\
+                                 ➖ Списано: {} ❄️\n\
+                                 💳 Снежный баланс: {} ❄️",
+                                safe_target_name, target_uid, amount, balance
+                            )
+                        } else {
+                            let current = db.get_snow_balance(target_uid).await;
+                            format!(
+                                "❌ <b>Недостаточно снежинок.</b> У {} только {} ❄️ — ничего не списано.",
+                                safe_target_name, current
+                            )
+                        }
+                    }
+                    AdminEconomyOp::GiveTitle => String::new(),
+                };
+                let _ = bot
+                    .send_message(msg.chat.id, result_text)
+                    .parse_mode(ParseMode::Html)
+                    .await;
+                return show_chat_admin_panel(&bot, msg.chat.id, &db, &cfg, user_id, target_chat_id).await;
             }
             PendingAction::WaitingForGodPassword { target_chat_id } => {
                 let _ = bot.delete_message(msg.chat.id, msg.id).await;

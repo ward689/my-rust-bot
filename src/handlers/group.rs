@@ -2955,7 +2955,8 @@ pub fn build_group_admin_keyboard(
 ) -> InlineKeyboardMarkup {
     let mut rows = Vec::new();
 
-    let tab_act = if tab == "actions" { "💠 Действия ✦" } else { "⚡ Действия" };
+    let is_actions_tab = tab == "actions" || tab.starts_with("actions_");
+    let tab_act = if is_actions_tab { "💠 Действия ✦" } else { "⚡ Действия" };
     let tab_mod = if tab == "modules" { "💠 Защита ✦" } else { "🛡️ Защита" };
     let total_penalties = active_mutes.len() + active_clowns.len();
     let m_label = format!("🚨 Штрафбат ({})", total_penalties);
@@ -3036,50 +3037,99 @@ pub fn build_group_admin_keyboard(
                 ]);
             }
         }
-        _ => {
-            let voice_btn = if is_voice_muted {
-                InlineKeyboardButton::callback("🔊 Разглушить войс", format!("admin_act_unmutevoice_{}", chat_id))
-            } else {
-                InlineKeyboardButton::callback("🔇 Глушилка войса", format!("admin_act_mutevoice_{}", chat_id))
-            };
+        "actions" | "actions_users" | "actions_fun" | "actions_service" => {
+            let section = tab.strip_prefix("actions_").unwrap_or("main");
             rows.push(vec![
-                InlineKeyboardButton::callback("🚨 Штрафбат (Все)", format!("admin_tab_mutes_{}", chat_id)),
-                voice_btn,
+                InlineKeyboardButton::callback(
+                    if section == "users" { "💠 Участники ✦" } else { "👥 Участники" },
+                    format!("admin_actions_sub_users_{}", chat_id),
+                ),
+                InlineKeyboardButton::callback(
+                    if section == "fun" { "💠 Развлечения ✦" } else { "🎭 Развлечения" },
+                    format!("admin_actions_sub_fun_{}", chat_id),
+                ),
+                InlineKeyboardButton::callback(
+                    if section == "service" { "💠 Сервис ✦" } else { "⚙️ Сервис" },
+                    format!("admin_actions_sub_service_{}", chat_id),
+                ),
             ]);
-            if viewer_id == crate::config::COIN_GRANT_OWNER_ID {
+
+            match section {
+                "users" => {
+                    if viewer_id == crate::config::COIN_GRANT_OWNER_ID {
+                        rows.push(vec![
+                            InlineKeyboardButton::callback("🪙 Выдать монеты", format!("admin_act_givecoins_{}", chat_id)),
+                            InlineKeyboardButton::callback("➖ Списать монеты", format!("admin_act_takecoins_{}", chat_id)),
+                        ]);
+                        rows.push(vec![
+                            InlineKeyboardButton::callback("❄️ Выдать снежинки", format!("admin_act_givesnow_{}", chat_id)),
+                            InlineKeyboardButton::callback("➖ Списать снежинки", format!("admin_act_takesnow_{}", chat_id)),
+                        ]);
+                        rows.push(vec![
+                            InlineKeyboardButton::callback("🎖 Выдать титул", format!("admin_act_givetitle_{}", chat_id)),
+                        ]);
+                    }
+                    let voice_btn = if is_voice_muted {
+                        InlineKeyboardButton::callback("🔊 Разглушить войс", format!("admin_act_unmutevoice_{}", chat_id))
+                    } else {
+                        InlineKeyboardButton::callback("🔇 Глушилка войса", format!("admin_act_mutevoice_{}", chat_id))
+                    };
+                    rows.push(vec![
+                        InlineKeyboardButton::callback("🧩 Выдать Капчу (60с)", format!("admin_confirm_req_captcha_{}", chat_id)),
+                        voice_btn,
+                    ]);
+                }
+                "fun" => {
+                    rows.push(vec![
+                        InlineKeyboardButton::callback("🤡 Клоун-мод", format!("admin_act_clown_{}", chat_id)),
+                        InlineKeyboardButton::callback("👑 Дворянин", format!("admin_act_polite_{}", chat_id)),
+                    ]);
+                    rows.push(vec![
+                        InlineKeyboardButton::callback("📻 Радио в войс", format!("admin_act_startradio_{}", chat_id)),
+                        InlineKeyboardButton::callback("⏹ Стоп звук", format!("admin_act_stopvoice_{}", chat_id)),
+                    ]);
+                    rows.push(vec![
+                        InlineKeyboardButton::callback("❄️ Заморозить чат", format!("admin_confirm_req_freeze_{}", chat_id)),
+                        InlineKeyboardButton::callback("🔥 Разморозить", format!("admin_act_unfreeze_{}", chat_id)),
+                    ]);
+                }
+                "service" => {
+                    let lock_btn = if chat.lockdown { "🔓 Снять локдаун" } else { "🔒 Включить локдаун" };
+                    let lock_cb = if chat.lockdown {
+                        format!("admin_toggle_lockdown_{}", chat_id)
+                    } else {
+                        format!("admin_confirm_req_lockdown_{}", chat_id)
+                    };
+                    rows.push(vec![
+                        InlineKeyboardButton::callback(lock_btn, lock_cb),
+                        InlineKeyboardButton::callback("⚡ GOD MODE", format!("admin_confirm_req_godmode_{}", chat_id)),
+                    ]);
+                    rows.push(vec![
+                        InlineKeyboardButton::callback("📢 Объявление", format!("admin_act_postannounce_{}", chat_id)),
+                        InlineKeyboardButton::callback("📊 Отчёт ИИ", format!("admin_ai_report_{}", chat_id)),
+                    ]);
+                    rows.push(vec![
+                        InlineKeyboardButton::callback("📢 Реклама (Вайтлист)", format!("admin_menu_whitelist_ad_{}", chat_id)),
+                    ]);
+                }
+                _ => {}
+            }
+            if section != "main" {
                 rows.push(vec![
-                    InlineKeyboardButton::callback("🪙 Выдать монеты", format!("admin_act_givecoins_{}", chat_id)),
+                    InlineKeyboardButton::callback("⬅️ Назад в «Действия»", format!("admin_tab_actions_{}", chat_id)),
                 ]);
             }
+        }
+        _ => {
             rows.push(vec![
-                InlineKeyboardButton::callback("🤡 Клоун-мод", format!("admin_act_clown_{}", chat_id)),
-                InlineKeyboardButton::callback("👑 Дворянин", format!("admin_act_polite_{}", chat_id)),
-            ]);
-            rows.push(vec![
-                InlineKeyboardButton::callback("📻 Радио в войс", format!("admin_act_startradio_{}", chat_id)),
-                InlineKeyboardButton::callback("⏹ Стоп звук", format!("admin_act_stopvoice_{}", chat_id)),
-            ]);
-            rows.push(vec![
-                InlineKeyboardButton::callback("❄️ Фриз (1ч)", format!("admin_act_freeze_{}", chat_id)),
-                InlineKeyboardButton::callback("🔥 Анфриз", format!("admin_act_unfreeze_{}", chat_id)),
-            ]);
-            let lock_btn = if chat.lockdown { "🔓 Снять Локдаун" } else { "🔒 Локдаун чата" };
-            rows.push(vec![
-                InlineKeyboardButton::callback(lock_btn, format!("admin_toggle_lockdown_{}", chat_id)),
-                InlineKeyboardButton::callback("📊 Отчёт ИИ", format!("admin_ai_report_{}", chat_id)),
-            ]);
-            rows.push(vec![
-                InlineKeyboardButton::callback("📢 Объявление", format!("admin_act_postannounce_{}", chat_id)),
-                InlineKeyboardButton::callback("⚡ GOD MODE", format!("admin_act_godmode_{}", chat_id)),
-            ]);
-            rows.push(vec![
-                InlineKeyboardButton::callback("🧩 Выдать Капчу (60с)", format!("admin_act_captcha_{}", chat_id)),
-                InlineKeyboardButton::callback("📢 Реклама (Вайтлист)", format!("admin_menu_whitelist_ad_{}", chat_id)),
+                InlineKeyboardButton::callback("👥 Участники", format!("admin_actions_sub_users_{}", chat_id)),
+                InlineKeyboardButton::callback("🎭 Развлечения", format!("admin_actions_sub_fun_{}", chat_id)),
+                InlineKeyboardButton::callback("⚙️ Сервис", format!("admin_actions_sub_service_{}", chat_id)),
             ]);
         }
     }
 
-    if tab != "actions" {
+    if !is_actions_tab {
         rows.push(vec![
             InlineKeyboardButton::callback("📖 Команды", format!("show_mod_commands_{}", chat_id)),
             InlineKeyboardButton::callback("🎮 Меню чата", format!("open_user_menu_{}", chat_id)),
@@ -8590,15 +8640,66 @@ mod tests {
         let owner_kb = build_group_admin_keyboard(
             1,
             &chat,
+            "actions_users",
+            &[],
+            &[],
+            false,
+            crate::config::COIN_GRANT_OWNER_ID,
+        );
+        let other_kb = build_group_admin_keyboard(1, &chat, "actions_users", &[], &[], false, 12345);
+        let owner_debug = format!("{:?}", owner_kb);
+        let other_debug = format!("{:?}", other_kb);
+        assert!(owner_debug.contains("admin_act_givecoins_1"));
+        assert!(owner_debug.contains("admin_act_takecoins_1"));
+        assert!(owner_debug.contains("admin_act_givesnow_1"));
+        assert!(owner_debug.contains("admin_act_takesnow_1"));
+        assert!(owner_debug.contains("admin_act_givetitle_1"));
+        assert!(!other_debug.contains("admin_act_givecoins_"));
+        assert!(!other_debug.contains("admin_act_takecoins_"));
+        assert!(!other_debug.contains("admin_act_givesnow_"));
+        assert!(!other_debug.contains("admin_act_takesnow_"));
+        assert!(!other_debug.contains("admin_act_givetitle_"));
+
+        let main_kb = build_group_admin_keyboard(
+            1,
+            &chat,
             "actions",
             &[],
             &[],
             false,
             crate::config::COIN_GRANT_OWNER_ID,
         );
-        let other_kb = build_group_admin_keyboard(1, &chat, "actions", &[], &[], false, 12345);
-        assert!(format!("{:?}", owner_kb).contains("admin_act_givecoins_1"));
-        assert!(!format!("{:?}", other_kb).contains("admin_act_givecoins_"));
+        let main_debug = format!("{:?}", main_kb);
+        assert!(main_debug.contains("admin_actions_sub_users_1"));
+        assert!(main_debug.contains("admin_actions_sub_fun_1"));
+        assert!(main_debug.contains("admin_actions_sub_service_1"));
+        assert!(!main_debug.contains("admin_act_clown_1"));
+
+        let fun_kb = build_group_admin_keyboard(
+            1,
+            &chat,
+            "actions_fun",
+            &[],
+            &[],
+            false,
+            crate::config::COIN_GRANT_OWNER_ID,
+        );
+        let fun_debug = format!("{:?}", fun_kb);
+        assert!(fun_debug.contains("admin_confirm_req_freeze_1"));
+        assert!(!fun_debug.contains("Штрафбат (Все)"));
+
+        let service_kb = build_group_admin_keyboard(
+            1,
+            &chat,
+            "actions_service",
+            &[],
+            &[],
+            false,
+            crate::config::COIN_GRANT_OWNER_ID,
+        );
+        let service_debug = format!("{:?}", service_kb);
+        assert!(service_debug.contains("admin_confirm_req_godmode_1"));
+        assert!(service_debug.contains("admin_confirm_req_lockdown_1"));
     }
 
     #[test]

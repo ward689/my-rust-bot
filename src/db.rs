@@ -113,6 +113,14 @@ pub struct MarriageRecord {
     pub married_at: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AdminEconomyOp {
+    TakeCoins,
+    GiveSnowflakes,
+    TakeSnowflakes,
+    GiveTitle,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PendingAction {
     WaitingForChatId,
@@ -142,6 +150,8 @@ pub enum PendingAction {
     WaitingForCaptchaTarget { target_chat_id: i64 },
     WaitingForCoinGrantUsername { target_chat_id: i64 },
     WaitingForCoinGrantAmount { target_chat_id: i64, target_uid: u64, target_name: String },
+    WaitingForAdminEconomyTarget { target_chat_id: i64, op: AdminEconomyOp },
+    WaitingForAdminEconomyAmount { target_chat_id: i64, target_uid: u64, target_name: String, op: AdminEconomyOp },
     WaitingForCustomAiRules { target_chat_id: i64 },
     WaitingForAiTestPhrase { target_chat_id: i64 },
     WaitingForAiWhitelistWords { target_chat_id: i64 },
@@ -1897,6 +1907,8 @@ impl Database {
         let mut guard = self.data.write().await;
         let key = format!("{}_{}", chat_id, user_id);
         guard.admin_panel_tab.insert(key, tab.to_string());
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn get_admin_tab(&self, chat_id: i64, user_id: u64) -> String {

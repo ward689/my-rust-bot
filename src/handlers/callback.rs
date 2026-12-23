@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::db::{Database, PendingAction};
+use crate::db::{AdminEconomyOp, Database, PendingAction};
 use crate::games::{get_snake_keyboard, render_snake_board};
 use crate::handlers::group::{
     build_ad_whitelist_keyboard, build_god_audit_keyboard, build_god_backup_keyboard,
@@ -130,6 +130,77 @@ pub fn render_music_player_text(title: &str, requested_by: &str, is_playing: boo
     )
 }
 
+fn admin_confirm_spec(action: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match action {
+        "freeze" => Some((
+            "❄️ <b>Заморозить чат?</b>",
+            "Участники не смогут писать в чате, пока ты вручную не нажмёшь «Разморозить».",
+            "❄️ Да, заморозить",
+        )),
+        "lockdown" => Some((
+            "🔒 <b>Включить локдаун чата?</b>",
+            "Писать в чате смогут только администраторы, пока локдаун не будет снят.",
+            "🔒 Да, включить локдаун",
+        )),
+        "captcha" => Some((
+            "🧩 <b>Выдать ручную капчу?</b>",
+            "Следующим шагом бот попросит в личке @username или ID участника. Ему придёт капча на 60 секунд.",
+            "🧩 Да, выдать капчу",
+        )),
+        "godmode" => Some((
+            "⚡ <b>Войти в GOD MODE?</b>",
+            "Откроется расширенный пульт управления чатом. Если сессия ещё не подтверждена, понадобится мастер-пароль.",
+            "⚡ Да, войти в GOD MODE",
+        )),
+        _ => None,
+    }
+}
+
+fn admin_confirm_callback(action: &str, cid: i64) -> Option<String> {
+    match action {
+        "freeze" => Some(format!("admin_act_freeze_{}", cid)),
+        "lockdown" => Some(format!("admin_toggle_lockdown_{}", cid)),
+        "captcha" => Some(format!("admin_act_captcha_{}", cid)),
+        "godmode" => Some(format!("admin_act_godmode_{}", cid)),
+        _ => None,
+    }
+}
+
+async fn start_admin_economy_flow(
+    bot: &Bot,
+    db: &Database,
+    user_id: u64,
+    cid: i64,
+    op: AdminEconomyOp,
+) {
+    let (title, question) = match op {
+        AdminEconomyOp::TakeCoins => ("СПИСАНИЕ МОНЕТ", "У кого списать монеты?"),
+        AdminEconomyOp::GiveSnowflakes => ("ВЫДАЧА СНЕЖИНОК", "Кому начислить снежинки?"),
+        AdminEconomyOp::TakeSnowflakes => ("СПИСАНИЕ СНЕЖИНОК", "У кого списать снежинки?"),
+        AdminEconomyOp::GiveTitle => ("ВЫДАЧА ТИТУЛА", "Кому выдать титул?"),
+    };
+    db.set_pending_action(
+        user_id,
+        PendingAction::WaitingForAdminEconomyTarget {
+            target_chat_id: cid,
+            op,
+        },
+    )
+    .await;
+    let prompt = format!(
+        "🛠 <b>{}</b>\n\
+         ━━━━━━━━━━━━━━━\n\
+         👤 <b>Шаг 1 из 2.</b> {}\n\n\
+         Отправьте <b>@username</b> получателя или его <b>числовой Telegram ID</b>.\n\
+         <i>Для отмены напишите «отмена».</i>",
+        title, question
+    );
+    let _ = bot
+        .send_message(teloxide::types::ChatId(user_id as i64), prompt)
+        .parse_mode(ParseMode::Html)
+        .await;
+}
+
 pub async fn handle_callback_query(
     bot: Bot,
     q: CallbackQuery,
@@ -137,7 +208,7 @@ pub async fn handle_callback_query(
     cfg: Config,
     http_client: reqwest::Client,
 ) -> ResponseResult<()> {
-    let data = match &q.data {
+    let mut data = match &q.data {
         Some(d) => d.clone(),
         None => return Ok(()),
     };
@@ -160,6 +231,84 @@ pub async fn handle_callback_query(
 
     if data.starts_with("advent_") {
         return crate::advent::handle_callback(bot, q, db, data).await;
+    }
+
+    // ⚠️ Двухшаговое подтверждение опасных действий админ-панели.
+    if let Some(rest) = data.strip_prefix("admin_confirm_req_") {
+        if let Some((action, cid_s)) = rest.split_once('_') {
+            if let (Ok(cid), Some((question, details, button_label))) =
+                (cid_s.parse::<i64>(), admin_confirm_spec(action))
+            {
+                let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
+                if !is_adm {
+                    let _ = bot
+                        .answer_callback_query(q.id)
+                        .text("⛔ Только для администрации чата!")
+                        .show_alert(true)
+                        .await;
+                    return Ok(());
+                }
+                let text = format!(
+                    "⚠️ <b>ПОДТВЕРДИ ДЕЙСТВИЕ</b>\n\
+                     ━━━━━━━━━━━━━━━━━━━━\n\n\
+                     {}\n\n\
+                     <blockquote>{}</blockquote>\n\n\
+                     <i>Это защита от случайного нажатия. Выбери «Да» или «Отмена».</i>",
+                    question, details
+                );
+                let kb = InlineKeyboardMarkup::new(vec![
+                    vec![InlineKeyboardButton::callback(
+                        button_label,
+                        format!("admin_confirm_exec_{}_{}", action, cid),
+                    )],
+                    vec![InlineKeyboardButton::callback(
+                        "↩️ Отмена",
+                        format!("admin_confirm_cancel_{}", cid),
+                    )],
+                ]);
+                let _ = bot
+                    .edit_message_text(chat_id, message_id, text)
+                    .parse_mode(ParseMode::Html)
+                    .reply_markup(kb)
+                    .await;
+                let _ = bot.answer_callback_query(q.id).await;
+                return Ok(());
+            }
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_confirm_cancel_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
+            if !is_adm {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Только для администрации чата!")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
+            let _ = bot.answer_callback_query(q.id).text("↩️ Действие отменено").await;
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_confirm_exec_") {
+        if let Some((action, cid_s)) = rest.split_once('_') {
+            if let Ok(cid) = cid_s.parse::<i64>() {
+                if let Some(original) = admin_confirm_callback(action, cid) {
+                    data = original;
+                } else {
+                    let _ = bot
+                        .answer_callback_query(q.id)
+                        .text("⚠️ Неизвестное действие для подтверждения.")
+                        .show_alert(true)
+                        .await;
+                    return Ok(());
+                }
+            }
+        }
     }
 
     // 0. Quick No-op Handler
@@ -397,6 +546,7 @@ pub async fn handle_callback_query(
                     teloxide::types::ChatId(user_id as i64),
                     "🔐 <b>[ВХОД В APEX GOD MODE]</b>\n\nВведите секретный мастер-пароль Создателя:\n<i>(Сообщение с паролем будет мгновенно удалено)</i>",
                 ).parse_mode(ParseMode::Html).await;
+                refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
                 let _ = bot.answer_callback_query(q.id).text("🔐 Введите мастер-пароль в ЛС боту!").show_alert(true).await;
                 return Ok(());
             }
@@ -3503,6 +3653,28 @@ pub async fn handle_callback_query(
         }
     }
 
+    if let Some(rest) = data.strip_prefix("admin_actions_sub_") {
+        if let Some((section, cid_s)) = rest.rsplit_once('_') {
+            if let Ok(cid) = cid_s.parse::<i64>() {
+                if matches!(section, "users" | "fun" | "service") {
+                    let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
+                    if !is_adm {
+                        let _ = bot
+                            .answer_callback_query(q.id)
+                            .text("⛔ Управление панелью доступно только Администрации!")
+                            .show_alert(true)
+                            .await;
+                        return Ok(());
+                    }
+                    db.set_admin_tab(cid, user_id, &format!("actions_{}", section)).await;
+                    refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
+                    let _ = bot.answer_callback_query(q.id).await;
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     if let Some(rest) = data.strip_prefix("admin_tab_modules_") {
         if let Ok(cid) = rest.parse::<i64>() {
             let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
@@ -3643,6 +3815,171 @@ pub async fn handle_callback_query(
         }
     }
 
+    if let Some(rest) = data.strip_prefix("admin_act_takecoins_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Списание монет доступно только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            if !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Нужны права администратора этого чата.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            start_admin_economy_flow(&bot, &db, user_id, cid, AdminEconomyOp::TakeCoins).await;
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text("➖ Продолжите в личке с ботом")
+                .show_alert(true)
+                .await;
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_act_givesnow_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Выдача снежинок доступна только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            if !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Нужны права администратора этого чата.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            start_admin_economy_flow(&bot, &db, user_id, cid, AdminEconomyOp::GiveSnowflakes).await;
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text("❄️ Продолжите в личке с ботом")
+                .show_alert(true)
+                .await;
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_act_takesnow_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Списание снежинок доступно только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            if !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Нужны права администратора этого чата.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            start_admin_economy_flow(&bot, &db, user_id, cid, AdminEconomyOp::TakeSnowflakes).await;
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text("➖ Продолжите в личке с ботом")
+                .show_alert(true)
+                .await;
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_act_givetitle_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Выдача титулов доступна только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            if !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Нужны права администратора этого чата.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            start_admin_economy_flow(&bot, &db, user_id, cid, AdminEconomyOp::GiveTitle).await;
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text("🎖 Продолжите в личке с ботом")
+                .show_alert(true)
+                .await;
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_give_title_") {
+        let mut parts = rest.splitn(3, '_');
+        let parsed = (|| {
+            let target_uid = parts.next()?.parse::<u64>().ok()?;
+            let cid = parts.next()?.parse::<i64>().ok()?;
+            let key = parts.next()?;
+            Some((target_uid, cid, key))
+        })();
+        if let Some((target_uid, cid, key)) = parsed {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Выдача титулов доступна только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            if let Some(title) = crate::snowshop::title_info(key) {
+                db.grant_snow_title(target_uid, key).await;
+                let (uname, first_name) = db.get_user_display_info(target_uid).await;
+                let label = uname
+                    .map(|u| format!("@{}", u))
+                    .unwrap_or_else(|| first_name.clone());
+                let text = format!(
+                    "🎖 <b>Титул выдан!</b>\n\
+                     ━━━━━━━━━━━━━━━\n\
+                     👤 <b>Получатель:</b> {} · <code>{}</code>\n\
+                     🎖 <b>Титул:</b> {}\n\n\
+                     <i>Титул уже надет и виден в Снежной лавке и штабе Гринча.</i>",
+                    crate::handlers::group::html_escape(&label),
+                    target_uid,
+                    title.label
+                );
+                let kb = InlineKeyboardMarkup::new(vec![vec![
+                    InlineKeyboardButton::callback(
+                        "⬅️ В панель",
+                        format!("admin_tab_actions_{}", cid),
+                    ),
+                ]]);
+                let _ = bot
+                    .edit_message_text(chat_id, message_id, text)
+                    .parse_mode(ParseMode::Html)
+                    .reply_markup(kb)
+                    .await;
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text(format!("🎖 Титул {} выдан!", title.label))
+                    .await;
+                return Ok(());
+            }
+        }
+    }
+
     if let Some(rest) = data.strip_prefix("admin_act_clown_") {
         if let Ok(cid) = rest.parse::<i64>() {
             if !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await {
@@ -3686,6 +4023,7 @@ pub async fn handle_callback_query(
                 teloxide::types::ChatId(user_id as i64),
                 "🧩 <b>[РУЧНАЯ КАПЧА: ЗАПРОС ПРОВЕРКИ]</b>\n\nОтправьте <b>@username</b> или числовой ID участника, которого хотите немедленно отправить на проверку капчей (60 сек).",
             ).parse_mode(ParseMode::Html).await;
+            refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
             let _ = bot.answer_callback_query(q.id).text("🧩 Запрос цели отправлен в ЛС боту!").show_alert(true).await;
             return Ok(());
         }
@@ -3870,9 +4208,10 @@ pub async fn handle_callback_query(
             crate::logger::log_moderation(
                 &bot, log_cid, "ЗАМОРОЗКА ЧАТА", "❄️", "Чат",
                 &format!("Администратор ID {}", user_id), "Все участники",
-                "1 час", "Заморозка через панель администратора", false
+                "До разморозки", "Заморозка через панель администратора", false
             ).await;
             let _ = bot.send_message(teloxide::types::ChatId(cid), "❄️ <b>Чат временно заморожен администратором!</b>").parse_mode(ParseMode::Html).await;
+            refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
             let _ = bot.answer_callback_query(q.id).text("❄️ Чат успешно заморожен!").show_alert(true).await;
             return Ok(());
         }

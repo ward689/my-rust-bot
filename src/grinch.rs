@@ -18,7 +18,7 @@ use teloxide::types::{
 use tokio::sync::Mutex;
 
 pub const TOTAL_RIDDLES: usize = 300;
-pub const RIDDLE_ROTATE_SECS: i64 = 2 * 60 * 60;
+pub const RIDDLE_ROTATE_SECS: i64 = 4 * 60 * 60;
 pub const EVENT_TZ_OFFSET_SECS: i32 = 2 * 60 * 60;
 
 static RIDDLE_POST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::const_new(()));
@@ -712,6 +712,11 @@ mod tests {
         assert_eq!(phase_at(end), GrinchPhase::Finished);
         assert!(is_running_at(start));
         assert!(!is_running_at(end));
+    }
+
+    #[test]
+    fn grinch_riddle_rotation_is_four_hours() {
+        assert_eq!(RIDDLE_ROTATE_SECS, 4 * 60 * 60);
     }
 
     #[test]

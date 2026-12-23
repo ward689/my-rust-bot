@@ -2,8 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
-use tokio::sync::RwLock;
+use std::sync::{Arc, LazyLock};
+use tokio::sync::{Mutex as AsyncMutex, RwLock};
+
+static STATE_SAVE_LOCK: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex::new(()));
 
 pub const DEFAULT_OWNERS: [u64; 2] = [7823802800, 7991589995];
 
@@ -382,6 +384,8 @@ pub struct ActiveSantaRiddle {
     pub reward_points: u32,
     pub reward_coins: i64,
     pub created_at: i64,
+    #[serde(default)]
+    pub message_id: i32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -459,39 +463,39 @@ pub struct AppData {
     pub music_public_dj: HashMap<i64, bool>, // chat_id -> is public DJ access open for current voice session
     pub global_sync: bool,
     pub ai_action: String,
-    #[serde(skip)]
+    #[serde(default)]
     pub votemutes: HashMap<String, VoteMuteSession>, // key: "{chat_id}_{target_id}"
-    #[serde(skip)]
+    #[serde(default)]
     pub admin_panel_tab: HashMap<String, String>, // key: "{chat_id}_{user_id}" -> "actions" | "modules" | "mutes"
-    #[serde(skip)]
+    #[serde(default)]
     pub active_mutes: HashMap<String, (String, i64)>, // key: "{chat_id}_{user_id}" -> (user_name, until_ts)
-    #[serde(skip)]
+    #[serde(default)]
     pub stats_messages_today: HashMap<i64, u32>,
-    #[serde(skip)]
+    #[serde(default)]
     pub stats_spam_deleted: HashMap<i64, u32>,
-    #[serde(skip)]
+    #[serde(default)]
     pub stats_voices_transcribed: HashMap<i64, u32>,
-    #[serde(skip)]
+    #[serde(default)]
     pub pending_actions: HashMap<u64, PendingAction>,
-    #[serde(skip)]
+    #[serde(default)]
     pub glass_mode: HashMap<u64, i64>, // user_id -> expire_timestamp
-    #[serde(skip)]
+    #[serde(default)]
     pub game_cooldowns: HashMap<String, i64>, // "{user_id}_{game}" -> timestamp
-    #[serde(skip)]
+    #[serde(default)]
     pub snake_games: HashMap<i32, SnakeGame>, // message_id -> game
-    #[serde(skip)]
+    #[serde(default)]
     pub admin_actions: HashMap<String, Vec<i64>>, // "{chat_id}_{admin_id}" -> timestamps
-    #[serde(skip)]
+    #[serde(default)]
     pub pending_proposals: HashMap<u64, (u64, String)>, // target_user_id -> (proposer_id, proposer_name)
-    #[serde(skip)]
+    #[serde(default)]
     pub purge_mode_until: HashMap<i64, i64>, // chat_id -> until_timestamp
-    #[serde(skip)]
+    #[serde(default)]
     pub authenticated_admins: HashMap<String, i64>, // "{chat_id}_{user_id}" -> timestamp
-    #[serde(skip)]
+    #[serde(default)]
     pub authenticated_pm_users: HashSet<u64>,
-    #[serde(skip)]
+    #[serde(default)]
     pub voice_transcripts: HashMap<String, String>, // unique_id -> transcript
-    #[serde(skip)]
+    #[serde(default)]
     pub chat_message_times: HashMap<i64, Vec<i64>>, // chat_id -> timestamps
     #[serde(default)]
     pub shield_users: HashSet<u64>,
@@ -503,11 +507,11 @@ pub struct AppData {
     pub chat_snapshots: HashMap<i64, ChatSnapshot>,
     #[serde(default)]
     pub auto_backup: HashMap<i64, bool>,
-    #[serde(skip)]
+    #[serde(default)]
     pub god_drops: HashMap<String, GodDropSession>,
-    #[serde(skip)]
+    #[serde(default)]
     pub pending_god_drop_amount: HashMap<u64, i64>,
-    #[serde(skip)]
+    #[serde(default)]
     pub pending_god_drop_limit: HashMap<u64, u32>,
     #[serde(default)]
     pub rules_accepted: HashSet<String>,
@@ -547,7 +551,7 @@ pub struct AppData {
     pub voice_muted: HashMap<i64, bool>, // chat_id -> is voice call muted
     #[serde(default)]
     pub admin_audit_stats: HashMap<u64, (u32, i64)>, // admin_id -> (actions_count, last_action_ts)
-    #[serde(skip)]
+    #[serde(default)]
     pub active_captchas: HashMap<String, ActiveCaptcha>,
     #[serde(default)]
     pub vision_settings: VisionSettings,
@@ -557,7 +561,7 @@ pub struct AppData {
     pub vision_stats_blocked: u64,
     #[serde(default)]
     pub trusted_users: HashSet<u64>,
-    #[serde(skip)]
+    #[serde(default)]
     pub announce_selected_chats: HashMap<u64, HashSet<i64>>,
     #[serde(default = "default_ai_provider")]
     pub ai_provider: String,
@@ -593,9 +597,9 @@ pub struct AppData {
     pub winter_last_raid_ts: HashMap<i64, i64>,
     #[serde(default)]
     pub winter_finale_sent: HashSet<i64>,
-    #[serde(skip)]
+    #[serde(default)]
     pub active_santa_riddles: HashMap<i64, ActiveSantaRiddle>,
-    #[serde(skip)]
+    #[serde(default)]
     pub active_santa_gifts: HashMap<String, SantaGiftDrop>,
     #[serde(default)]
     pub grinch_active: HashMap<i64, GrinchRiddleState>,
@@ -762,10 +766,36 @@ impl Database {
             let _ = fs::create_dir_all(parent);
         }
 
+        let bak_path = format!("{}.bak", path_str);
+        let read_state = |candidate: &str| -> Option<AppData> {
+            fs::read_to_string(candidate)
+                .ok()
+                .and_then(|content| serde_json::from_str::<AppData>(&content).ok())
+        };
         let mut app_data = if path.exists() {
-            match fs::read_to_string(path) {
-                Ok(content) => serde_json::from_str::<AppData>(&content).unwrap_or_default(),
-                Err(_) => AppData::default(),
+            match read_state(path_str) {
+                Some(data) => data,
+                None => {
+                    log::error!("State file {} is corrupted or unreadable, trying backup", path_str);
+                    match read_state(&bak_path) {
+                        Some(data) => {
+                            log::warn!("State restored from backup {}", bak_path);
+                            data
+                        }
+                        None => {
+                            log::error!("State backup is missing or corrupted, starting with default data");
+                            AppData::default()
+                        }
+                    }
+                }
+            }
+        } else if Path::new(&bak_path).exists() {
+            match read_state(&bak_path) {
+                Some(data) => {
+                    log::warn!("State file missing, restored from backup {}", bak_path);
+                    data
+                }
+                None => AppData::default(),
             }
         } else {
             AppData::default()
@@ -823,34 +853,45 @@ impl Database {
         db
     }
 
+    fn write_state_file(&self, json: &str) {
+        let tmp_path = format!("{}.tmp", self.file_path);
+        if fs::write(&tmp_path, json).is_err() {
+            return;
+        }
+        let bak_path = format!("{}.bak", self.file_path);
+        if Path::new(&self.file_path).exists() {
+            let _ = fs::copy(&self.file_path, &bak_path);
+        }
+        if fs::rename(&tmp_path, &self.file_path).is_err() && fs::copy(&tmp_path, &self.file_path).is_ok() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+    }
+
     pub fn save_sync(&self) {
         if let Ok(guard) = self.data.try_read() {
             if let Ok(json) = serde_json::to_string_pretty(&*guard) {
-                let tmp_path = format!("{}.tmp", self.file_path);
-                if fs::write(&tmp_path, json).is_ok() {
-                    let _ = fs::rename(&tmp_path, &self.file_path);
-                }
+                self.write_state_file(&json);
             }
         }
     }
 
+    /// Сохраняет актуальный снимок состояния. Раньше здесь стоял пропуск
+    /// сохранений чаще раза в 2 секунды — из-за него последние изменения
+    /// могли не попасть на диск. Теперь каждое сохранение гарантировано,
+    /// а глобальная блокировка не даёт старому снимку перезаписать новый.
     pub async fn save(&self) {
-        use std::sync::atomic::{AtomicI64, Ordering};
-        static LAST_SAVE_MS: AtomicI64 = AtomicI64::new(0);
-        let now_ms = chrono::Utc::now().timestamp_millis();
-        let prev = LAST_SAVE_MS.load(Ordering::Relaxed);
-        if now_ms - prev < 2000 {
-            return;
-        }
-        LAST_SAVE_MS.store(now_ms, Ordering::Relaxed);
-
-        let guard = self.data.read().await;
-        if let Ok(json) = serde_json::to_string(&*guard) {
-            let tmp_path = format!("{}.tmp", self.file_path);
-            if fs::write(&tmp_path, json).is_ok() {
-                let _ = fs::rename(&tmp_path, &self.file_path);
+        let _guard = STATE_SAVE_LOCK.lock().await;
+        let json = {
+            let guard = self.data.read().await;
+            match serde_json::to_string(&*guard) {
+                Ok(json) => json,
+                Err(e) => {
+                    log::error!("Failed to serialize state: {}", e);
+                    return;
+                }
             }
-        }
+        };
+        self.write_state_file(&json);
     }
 
     pub async fn is_authorized(&self, user_id: u64) -> bool {
@@ -1062,6 +1103,8 @@ impl Database {
         let now = chrono::Utc::now().timestamp();
         let mut guard = self.data.write().await;
         guard.authenticated_admins.insert(key, now);
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn is_admin_authenticated(&self, chat_id: i64, user_id: u64) -> bool {
@@ -1077,11 +1120,15 @@ impl Database {
         let key = format!("{}_{}", chat_id, user_id);
         let mut guard = self.data.write().await;
         guard.authenticated_admins.remove(&key);
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn authenticate_pm(&self, user_id: u64) {
         let mut guard = self.data.write().await;
         guard.authenticated_pm_users.insert(user_id);
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn is_pm_authenticated(&self, user_id: u64) -> bool {
@@ -1092,11 +1139,15 @@ impl Database {
     pub async fn lock_pm(&self, user_id: u64) {
         let mut guard = self.data.write().await;
         guard.authenticated_pm_users.remove(&user_id);
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn save_voice_transcript(&self, unique_id: String, text: String) {
         let mut guard = self.data.write().await;
         guard.voice_transcripts.insert(unique_id, text);
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn get_voice_transcript(&self, unique_id: &str) -> Option<String> {
@@ -1258,11 +1309,19 @@ impl Database {
     pub async fn set_pending_action(&self, user_id: u64, action: PendingAction) {
         let mut guard = self.data.write().await;
         guard.pending_actions.insert(user_id, action);
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn take_pending_action(&self, user_id: u64) -> Option<PendingAction> {
-        let mut guard = self.data.write().await;
-        guard.pending_actions.remove(&user_id)
+        let action = {
+            let mut guard = self.data.write().await;
+            guard.pending_actions.remove(&user_id)
+        };
+        if action.is_some() {
+            self.save().await;
+        }
+        action
     }
 
     pub async fn set_glass_mode(&self, user_id: u64, duration_secs: i64) {
@@ -1273,11 +1332,15 @@ impl Database {
         let expire = chrono::Utc::now().timestamp() + duration_secs;
         let mut guard = self.data.write().await;
         guard.glass_mode.insert(user_id, expire);
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn remove_glass_mode(&self, user_id: u64) {
         let mut guard = self.data.write().await;
         guard.glass_mode.remove(&user_id);
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn is_glass_active(&self, user_id: u64) -> bool {
@@ -1312,6 +1375,8 @@ impl Database {
     pub async fn save_snake_game(&self, message_id: i32, game: SnakeGame) {
         let mut guard = self.data.write().await;
         guard.snake_games.insert(message_id, game);
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn get_snake_game(&self, message_id: i32) -> Option<SnakeGame> {
@@ -1337,11 +1402,19 @@ impl Database {
     pub async fn save_proposal(&self, target_id: u64, proposer_id: u64, proposer_name: String) {
         let mut guard = self.data.write().await;
         guard.pending_proposals.insert(target_id, (proposer_id, proposer_name));
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn take_proposal(&self, target_id: u64) -> Option<(u64, String)> {
-        let mut guard = self.data.write().await;
-        guard.pending_proposals.remove(&target_id)
+        let proposal = {
+            let mut guard = self.data.write().await;
+            guard.pending_proposals.remove(&target_id)
+        };
+        if proposal.is_some() {
+            self.save().await;
+        }
+        proposal
     }
 
     pub async fn can_send_anon_note(&self, chat_id: i64) -> Result<(), i64> {
@@ -1732,44 +1805,51 @@ impl Database {
 
     // Votemute Sessions
     pub async fn init_votemute(&self, chat_id: i64, target_id: u64, target_name: &str, initiator_id: u64, msg_id: i32) -> VoteMuteSession {
-        let mut guard = self.data.write().await;
-        let key = format!("{}_{}", chat_id, target_id);
-        let session = VoteMuteSession {
-            target_id,
-            target_name: target_name.to_string(),
-            chat_id,
-            votes_for: vec![initiator_id],
-            votes_against: Vec::new(),
-            created_at: chrono::Utc::now().timestamp(),
-            message_id: msg_id,
+        let session = {
+            let mut guard = self.data.write().await;
+            let key = format!("{}_{}", chat_id, target_id);
+            let session = VoteMuteSession {
+                target_id,
+                target_name: target_name.to_string(),
+                chat_id,
+                votes_for: vec![initiator_id],
+                votes_against: Vec::new(),
+                created_at: chrono::Utc::now().timestamp(),
+                message_id: msg_id,
+            };
+            guard.votemutes.insert(key, session.clone());
+            session
         };
-
-        guard.votemutes.insert(key, session.clone());
+        self.save().await;
         session
     }
 
     pub async fn cast_votemute(&self, chat_id: i64, target_id: u64, voter_id: u64, is_for: bool) -> Option<(usize, usize, bool)> {
-        let mut guard = self.data.write().await;
-        let key = format!("{}_{}", chat_id, target_id);
-        let session = guard.votemutes.get_mut(&key)?;
+        let result = {
+            let mut guard = self.data.write().await;
+            let key = format!("{}_{}", chat_id, target_id);
+            let session = guard.votemutes.get_mut(&key)?;
 
-        // Remove from both sets first if already voted
-        session.votes_for.retain(|&id| id != voter_id);
-        session.votes_against.retain(|&id| id != voter_id);
+            // Remove from both sets first if already voted
+            session.votes_for.retain(|&id| id != voter_id);
+            session.votes_against.retain(|&id| id != voter_id);
 
-        if is_for {
-            session.votes_for.push(voter_id);
-        } else {
-            session.votes_against.push(voter_id);
-        }
+            if is_for {
+                session.votes_for.push(voter_id);
+            } else {
+                session.votes_against.push(voter_id);
+            }
 
-        let for_count = session.votes_for.len();
-        let against_count = session.votes_against.len();
-        let passed = for_count >= 10;
-        if passed {
-            guard.votemutes.remove(&key);
-        }
-        Some((for_count, against_count, passed))
+            let for_count = session.votes_for.len();
+            let against_count = session.votes_against.len();
+            let passed = for_count >= 10;
+            if passed {
+                guard.votemutes.remove(&key);
+            }
+            (for_count, against_count, passed)
+        };
+        self.save().await;
+        Some(result)
     }
 
     // Active mutes tracking for Admin Panel "Штрафбат"
@@ -1777,12 +1857,16 @@ impl Database {
         let mut guard = self.data.write().await;
         let key = format!("{}_{}", chat_id, user_id);
         guard.active_mutes.insert(key, (user_name.to_string(), until_ts));
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn remove_active_mute(&self, chat_id: i64, user_id: u64) {
         let mut guard = self.data.write().await;
         let key = format!("{}_{}", chat_id, user_id);
         guard.active_mutes.remove(&key);
+        drop(guard);
+        self.save().await;
     }
 
     pub async fn get_active_mutes(&self, chat_id: i64) -> Vec<(u64, String, i64)> {
@@ -3582,11 +3666,14 @@ impl Database {
     }
 
     pub async fn set_active_santa_riddle(&self, chat_id: i64, riddle: ActiveSantaRiddle) {
-        let mut d = self.data.write().await;
-        d.active_santa_riddles.insert(chat_id, riddle);
+        {
+            let mut d = self.data.write().await;
+            d.active_santa_riddles.insert(chat_id, riddle);
+        }
+        self.save().await;
     }
 
-    pub async fn try_solve_santa_riddle(&self, chat_id: i64, user_id: u64, text: &str) -> Option<(u32, i64, String)> {
+    pub async fn try_solve_santa_riddle(&self, chat_id: i64, user_id: u64, text: &str) -> Option<(u32, i64, String, i32)> {
         let norm = text.trim().to_lowercase();
         if norm.is_empty() || norm.chars().count() > 64 {
             return None;
@@ -3614,7 +3701,7 @@ impl Database {
                     *pts_entry = pts_entry.saturating_add(r.reward_points);
                     let cur_bal = d.balances.get(&user_id).copied().unwrap_or(100);
                     d.balances.insert(user_id, cur_bal + r.reward_coins);
-                    Some((r.reward_points, r.reward_coins, matched_ans))
+                    Some((r.reward_points, r.reward_coins, matched_ans, r.message_id))
                 } else {
                     None
                 }
@@ -3629,17 +3716,20 @@ impl Database {
     }
 
     pub async fn create_santa_gift(&self, gift_id: String, chat_id: i64, reward_coins: i64, reward_points: u32, max_claims: usize) {
-        let mut d = self.data.write().await;
-        d.active_santa_gifts.insert(
-            gift_id,
-            SantaGiftDrop {
-                chat_id,
-                reward_coins,
-                reward_points,
-                max_claims,
-                claimed_by: HashSet::new(),
-            },
-        );
+        {
+            let mut d = self.data.write().await;
+            d.active_santa_gifts.insert(
+                gift_id,
+                SantaGiftDrop {
+                    chat_id,
+                    reward_coins,
+                    reward_points,
+                    max_claims,
+                    claimed_by: HashSet::new(),
+                },
+            );
+        }
+        self.save().await;
     }
 
     pub async fn claim_santa_gift(&self, gift_id: &str, user_id: u64) -> Result<(i64, u32, usize, usize), &'static str> {

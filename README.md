@@ -86,3 +86,11 @@ $env:PATH = "C:\Users\ward\.gemini\antigravity\scratch\w64devkit\bin;" + $env:PA
 cd C:\Users\ward\.gemini\antigravity\scratch\apex_moderator
 target\debug\apex_moderator.exe
 ```
+
+---
+
+## 💾 Полное сохранение состояния (Render)
+
+Состояние хранится в `data/apex_state.json` (путь можно изменить через переменную окружения `APEX_STATE_PATH`). Рядом автоматически создаётся резервная копия `apex_state.json.bak`; если основной файл повреждён, бот загрузит бэкап. Сохранение выполняется после каждого изменения и дополнительно автосохранением раз в 15 секунд.
+
+⚠️ На Render файловая система контейнера эфемерная: без постоянного диска данные исчезают при каждом деплое. В настройках сервиса Render добавьте **Persistent Disk** с mount path `/app/data` — тогда `data/apex_state.json` и `.bak` будут переживать пересборки. Если диск смонтирован в другой путь, задайте `APEX_STATE_PATH=/путь/к/apex_state.json`.

@@ -214,7 +214,7 @@ pub async fn handle_group_message(
 
     if let Some(from_user) = msg.from.as_ref() {
         if !from_user.is_bot {
-            if let Some((pts, coins, matched_ans)) = db.try_solve_santa_riddle(chat_id, from_user.id.0, raw_text).await {
+            if let Some((pts, coins, matched_ans, question_message_id)) = db.try_solve_santa_riddle(chat_id, from_user.id.0, raw_text).await {
                 let total_pts = db.get_winter_points(from_user.id.0).await;
                 let user_str = format_user(from_user);
                 let win_msg = format!(
@@ -236,6 +236,10 @@ pub async fn handle_group_message(
                 {
                     schedule_riddle_cleanup(bot.clone(), msg.chat.id, sent_win.id);
                 }
+                if question_message_id != 0 {
+                    schedule_riddle_cleanup(bot.clone(), msg.chat.id, MessageId(question_message_id));
+                }
+                schedule_riddle_cleanup(bot.clone(), msg.chat.id, msg.id);
             }
         }
     }
@@ -263,6 +267,7 @@ pub async fn handle_group_message(
                 {
                     schedule_riddle_cleanup(bot.clone(), msg.chat.id, sent_win.id);
                 }
+                schedule_riddle_cleanup(bot.clone(), msg.chat.id, msg.id);
             }
         }
     }
@@ -6815,6 +6820,51 @@ fn contains_explicit_nazi_or_violence_stem(lower: &str) -> bool {
     NAZI_OR_VIOLENCE_STEMS.iter().any(|stem| lower.contains(stem))
 }
 
+/// «Дай инсту», «скинь инсту», «какой у тебя инстаграм» — обычная просьба
+/// поделиться соцсетью, а не доксинг и не реклама. Не пропускаем только
+/// варианты со ссылками, кнопками, @-ссылками-призывами и рекламными cues.
+fn is_benign_instagram_chatter(text: &str, meta: &ExtractedMessageMeta) -> bool {
+    if meta.has_hidden_text_link
+        || meta.has_url_button
+        || !meta.urls.is_empty()
+        || !meta.button_labels.is_empty()
+        || meta.via_bot_username.is_some()
+    {
+        return false;
+    }
+    let low = text.to_lowercase();
+    if has_plain_url(&low)
+        || low.contains("http")
+        || low.contains("t.me")
+        || low.contains(".com")
+        || low.contains(".ru")
+        || low.contains(".ua")
+        || low.contains(".net")
+    {
+        return false;
+    }
+    let has_instagram_word = low
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| {
+            matches!(
+                word,
+                "инст" | "инста" | "инсту" | "инсты" | "инсте" | "инстой"
+                    | "инстаграм" | "инстаграма" | "инстаграме" | "instagram"
+                    | "insta" | "inst" | "инстуху"
+            )
+        });
+    if !has_instagram_word {
+        return false;
+    }
+    const AD_CUES: &[&str] = &[
+        "подпиш", "подпис", "підпиш", "підпис", "перейд", "переход", "заход", "заходь", "реклам",
+        "промо", "розыгр", "розіграш", "магазин", "шоп", "куп", "прайс", "скидк",
+        "знижк", "канал", "жми", "ссылк", "тиць", "аукцион", "аукціон", "лотере",
+        "заработ", "заробіт",
+    ];
+    !AD_CUES.iter().any(|cue| low.contains(cue))
+}
+
 /// Fast deterministic pre-filter: skips AI completely on clearly harmless casual chatter (< 90 chars)
 /// with zero links, mentions, promo cues, drug stems, or violence/nazi stems.
 pub fn is_obviously_safe_chat_chatter(text: &str, meta: &ExtractedMessageMeta) -> bool {
@@ -6919,6 +6969,15 @@ fn should_apply_ai_verdict_inner(
         || meta.has_url_button
         || !meta.urls.is_empty();
 
+    // «Дай инсту» и подобные просьбы — обычное общение, не реклама и не доксинг.
+    if !is_severe_ai_verdict(&verdict.severity)
+        && !has_custom_rules
+        && !has_any_link
+        && is_benign_instagram_chatter(cleaned_text, meta)
+    {
+        return false;
+    }
+
     // Never allow AI to hallucinate 18+/NSFW on tiny harmless words like "все", "ок", "да"
     if !has_any_link
         && !combined_low.contains('@')
@@ -6973,7 +7032,7 @@ fn should_apply_ai_verdict_inner(
         has_any_link
             || combined_low.contains('@')
             || [
-                "подпиш", "підпиш", "заработ", "заробіт", "крипт", "сигнал",
+                "подпиш", "подпис", "підпиш", "підпис", "заработ", "заробіт", "крипт", "сигнал",
                 "скидк", "знижк", "продам", "покупай", "магазин", "мерч",
                 "розіграш", "розыгрыш", "аукціон", "аукцион", "лотере",
                 "ціни", "цены", "перейти", "тиць", "канал", "грн",
@@ -8626,6 +8685,46 @@ mod tests {
             confidence: 0.96,
         };
         assert!(should_apply_ai_verdict(&real_dox, "Вот его паспорт и адрес", &empty_meta, false, false, 2));
+
+        // «Дай инсту» — обычная просьба поделиться соцсетью, не доксинг и не реклама.
+        let insta_false_positive = groq::AiVerdict {
+            violation: true,
+            severity: "delete_only".to_string(),
+            reason: "Запрос личных данных / доксинг".to_string(),
+            confidence: 0.99,
+        };
+        assert!(!should_apply_ai_verdict(
+            &insta_false_positive,
+            "дай инсту",
+            &empty_meta,
+            false,
+            false,
+            2,
+        ));
+        assert!(!should_apply_ai_verdict(
+            &insta_false_positive,
+            "Скинь инсту, пожалуйста",
+            &empty_meta,
+            false,
+            false,
+            2,
+        ));
+
+        // А рекламный призыв подписаться на инсту всё ещё должен ловиться.
+        let insta_ad = groq::AiVerdict {
+            violation: true,
+            severity: "delete_only".to_string(),
+            reason: "Реклама: призыв перейти и подписаться".to_string(),
+            confidence: 0.99,
+        };
+        assert!(should_apply_ai_verdict(
+            &insta_ad,
+            "Заходи в мою инсту, подписывайся!",
+            &empty_meta,
+            false,
+            false,
+            2,
+        ));
     }
 
     #[test]

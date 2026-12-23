@@ -63,11 +63,26 @@ async fn async_main() {
     };
 
     let default_owner = cfg.owners.first().copied().unwrap_or(0);
+    let state_path = std::env::var("APEX_STATE_PATH")
+        .unwrap_or_else(|_| "data/apex_state.json".to_string());
     let db = Database::load_or_create(
-        "data/apex_state.json",
+        &state_path,
         default_owner,
         cfg.default_chat_id,
     );
+    log::info!("State file: {}", state_path);
+
+    // Страховочное автосохранение: даже если какой-то код изменил данные
+    // без явного save(), снимок всё равно уйдёт на диск в течение 15 секунд.
+    let db_autosave = db.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            db_autosave.save().await;
+        }
+    });
 
     let http_client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
@@ -297,7 +312,7 @@ async fn async_main() {
                 continue;
             }
             for c in chats {
-                if !db_winter.should_trigger_winter_event(c.id, now_ts, 14400).await {
+                if !db_winter.should_trigger_winter_event(c.id, now_ts, 21600).await {
                     continue;
                 }
                 db_winter.mark_winter_event_triggered(c.id, now_ts).await;
@@ -326,14 +341,6 @@ async fn async_main() {
                         .await;
                 } else {
                     let (q, ans) = RIDDLES[(seed as usize) % RIDDLES.len()];
-                    let riddle = db::ActiveSantaRiddle {
-                        question: q.to_string(),
-                        answers: ans.iter().map(|s| s.to_string()).collect(),
-                        reward_points: 15,
-                        reward_coins: 100,
-                        created_at: now_ts,
-                    };
-                    db_winter.set_active_santa_riddle(c.id, riddle).await;
                     let text = format!(
                         "🎅 <b>ЗАГАДКА ДЕДА МОРОЗА</b> ❓\n\
                         ───────────────────────\n\
@@ -341,10 +348,26 @@ async fn async_main() {
                         🏆 Первый, кто напишет правильный ответ в чат, получит <code>+15 ❄️</code> и <code>+100 🪙</code>!",
                         q
                     );
-                    let _ = bot_winter
+                    match bot_winter
                         .send_message(teloxide::types::ChatId(c.id), text)
                         .parse_mode(teloxide::types::ParseMode::Html)
-                        .await;
+                        .await
+                    {
+                        Ok(sent) => {
+                            let riddle = db::ActiveSantaRiddle {
+                                question: q.to_string(),
+                                answers: ans.iter().map(|s| s.to_string()).collect(),
+                                reward_points: 15,
+                                reward_coins: 100,
+                                created_at: now_ts,
+                                message_id: sent.id.0,
+                            };
+                            db_winter.set_active_santa_riddle(c.id, riddle).await;
+                        }
+                        Err(e) => {
+                            log::warn!("Santa riddle send failed in chat {}: {}", c.id, e);
+                        }
+                    }
                 }
             }
         }

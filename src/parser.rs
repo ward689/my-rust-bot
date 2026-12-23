@@ -60,6 +60,7 @@ pub enum ActionType {
     Bonus,
     Balance,
     Casino { bet: i64 },
+    CasinoLobby,
     Transfer { amount: i64 },
     SetLogChannel { channel_id: Option<i64> },
     WhitelistChannelAdd { input: String },
@@ -891,6 +892,13 @@ pub fn parse_apex_command(text: &str) -> Option<ParsedCommand> {
 
     if lower.starts_with("/casino") || lower.starts_with("/казино") || lower.starts_with("/рулетка") {
         let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        if tokens.len() < 2 {
+            return Some(ParsedCommand {
+                action: ActionType::CasinoLobby,
+                target_username: None,
+                target_id: None,
+            });
+        }
         let bet = tokens.get(1).and_then(|s| s.parse::<i64>().ok()).unwrap_or(10);
         return Some(ParsedCommand {
             action: ActionType::Casino { bet },
@@ -1831,6 +1839,14 @@ mod tests {
         assert!(matches!(
             parse_apex_command("/idea Добавить идею").map(|c| c.action),
             Some(ActionType::Idea)
+        ));
+        assert!(matches!(
+            parse_apex_command("/casino").map(|c| c.action),
+            Some(ActionType::CasinoLobby)
+        ));
+        assert!(matches!(
+            parse_apex_command("/casino 50").map(|c| c.action),
+            Some(ActionType::Casino { bet: 50 })
         ));
     }
 }

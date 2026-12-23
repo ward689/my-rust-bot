@@ -206,6 +206,35 @@ pub struct FeedbackIdea {
     pub replied_at: Option<i64>,
 }
 
+/// Ставка игрока в общем Crash-раунде чата.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CrashBet {
+    pub user_id: u64,
+    pub user_name: String,
+    pub username: Option<String>,
+    /// "coins" | "snowflakes"
+    pub currency: String,
+    pub amount: i64,
+    pub cashout_multiplier: Option<f64>,
+    pub payout: Option<i64>,
+}
+
+/// Один активный/последний Crash-раунд чата.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CrashRound {
+    pub id: String,
+    pub chat_id: i64,
+    pub panel_message_id: i32,
+    /// "betting" | "running" | "finished"
+    pub phase: String,
+    pub created_at_ms: i64,
+    pub betting_ends_at_ms: i64,
+    pub running_started_at_ms: Option<i64>,
+    pub crash_multiplier: f64,
+    pub finished_at_ms: Option<i64>,
+    pub bets: HashMap<u64, CrashBet>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ActiveCaptcha {
     pub chat_id: i64,
@@ -623,6 +652,10 @@ pub struct AppData {
     #[serde(default)]
     pub feedback_ideas: HashMap<String, FeedbackIdea>,
     #[serde(default)]
+    pub casino_currency: HashMap<u64, String>,
+    #[serde(default)]
+    pub casino_crash_rounds: HashMap<i64, CrashRound>,
+    #[serde(default)]
     pub global_banned_users: HashSet<u64>,
     #[serde(default)]
     pub false_positive_word_hits: HashMap<String, u32>,
@@ -791,6 +824,8 @@ impl Default for AppData {
             ai_feedback_examples: Vec::new(),
             severe_cases: HashMap::new(),
             feedback_ideas: HashMap::new(),
+            casino_currency: HashMap::new(),
+            casino_crash_rounds: HashMap::new(),
             global_banned_users: HashSet::new(),
             false_positive_word_hits: HashMap::new(),
             ai_auto_learn: true,
@@ -3622,6 +3657,68 @@ impl Database {
         ideas.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         ideas.truncate(limit);
         ideas
+    }
+
+    pub async fn get_casino_currency(&self, user_id: u64) -> String {
+        let d = self.data.read().await;
+        d.casino_currency
+            .get(&user_id)
+            .cloned()
+            .filter(|c| c == "coins" || c == "snowflakes")
+            .unwrap_or_else(|| "coins".to_string())
+    }
+
+    pub async fn toggle_casino_currency(&self, user_id: u64) -> String {
+        let next = {
+            let mut d = self.data.write().await;
+            let next = if d.casino_currency.get(&user_id).map(|c| c.as_str()) == Some("snowflakes") {
+                "coins"
+            } else {
+                "snowflakes"
+            };
+            d.casino_currency.insert(user_id, next.to_string());
+            next.to_string()
+        };
+        self.save().await;
+        next
+    }
+
+    pub async fn get_crash_round(&self, chat_id: i64) -> Option<CrashRound> {
+        let d = self.data.read().await;
+        d.casino_crash_rounds.get(&chat_id).cloned()
+    }
+
+    pub async fn get_crash_rounds(&self) -> Vec<CrashRound> {
+        let d = self.data.read().await;
+        d.casino_crash_rounds.values().cloned().collect()
+    }
+
+    pub async fn save_crash_round(&self, round: CrashRound) {
+        {
+            let mut d = self.data.write().await;
+            d.casino_crash_rounds.insert(round.chat_id, round);
+        }
+        self.save().await;
+    }
+
+    pub async fn remove_crash_round(&self, chat_id: i64, round_id: &str) -> bool {
+        let removed = {
+            let mut d = self.data.write().await;
+            if d.casino_crash_rounds
+                .get(&chat_id)
+                .map(|r| r.id == round_id)
+                .unwrap_or(false)
+            {
+                d.casino_crash_rounds.remove(&chat_id);
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            self.save().await;
+        }
+        removed
     }
 
     pub async fn toggle_chat_double_judge(&self, chat_id: i64) -> bool {

@@ -1,4 +1,5 @@
 mod advent;
+mod casino;
 mod child_safety;
 mod config;
 mod ideas;
@@ -116,6 +117,7 @@ async fn async_main() {
         teloxide::types::BotCommand::new("start", "Старт"),
         teloxide::types::BotCommand::new("help", "Помощь"),
         teloxide::types::BotCommand::new("translate", "Переводчик"),
+        teloxide::types::BotCommand::new("casino", "Казино"),
         teloxide::types::BotCommand::new("advent", "Адвент"),
         teloxide::types::BotCommand::new("shop", "Магазин"),
         teloxide::types::BotCommand::new("snowshop", "Снежная лавка"),
@@ -172,6 +174,12 @@ async fn async_main() {
     let cfg_grinch = cfg.clone();
     tokio::spawn(async move {
         grinch::run_scheduler(bot_grinch, db_grinch, cfg_grinch).await;
+    });
+
+    let bot_casino = bot.clone();
+    let db_casino = db.clone();
+    tokio::spawn(async move {
+        casino::run_scheduler(bot_casino, db_casino).await;
     });
 
     // Background Rules Reminder (15 mins after join if rules not accepted)

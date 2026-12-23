@@ -1487,6 +1487,11 @@ pub async fn handle_group_message(
                     handle_casino_command(&bot, &msg, &db, from_user, *bet).await?;
                     return Ok(());
                 }
+                ActionType::CasinoLobby => {
+                    let _ = bot.delete_message(msg.chat.id, msg.id).await;
+                    crate::casino::open_lobby(&bot, &db, chat_id, from_user.id.0).await?;
+                    return Ok(());
+                }
                 ActionType::Transfer { amount } => {
                     handle_transfer_command(&bot, &msg, &db, from_user, cmd.target_username.clone(), cmd.target_id, *amount).await?;
                     return Ok(());
@@ -2821,6 +2826,7 @@ pub fn render_help_main_text(name: &str) -> String {
         <b>Апекс</b> — единый хаб нейро-модерации, круглосуточного войс-медиа, экономики и мини-игр.</blockquote>\n\
          ╭ ✨ <b>Разделы справочника:</b>\n\
          ├ 👥 <b>Участникам</b> — музыка, кино, казино, игры, дуэли\n\
+         ├ 🎰 <b>Казино 2.0</b> — /casino: слоты 3×3 и Crash\n\
          ├ 🌍 <b>Переводчик</b> — /tr ru · en · he и любой язык\n\
          ├ 💡 <b>Идеи и жалобы</b> — /idea в ЛС боту, увидит только владелец\n\
          ├ 🛡️ <b>Админам</b> — санкции, роли, ИИ-щит, вайтлисты\n\
@@ -2840,7 +2846,7 @@ pub fn render_start_short_text(name: &str) -> String {
 
 pub fn render_help_short_text() -> String {
     "💠 <b>Apex · помощь</b>\n\n\
-     <code>/start</code> · <code>/help</code> · <code>/advent</code> · <code>/shop</code> · <code>/snowshop</code> · <code>/grinch</code> · <code>/santa</code> · <code>/game</code>\n\n\
+     <code>/start</code> · <code>/help</code> · <code>/casino</code> · <code>/advent</code> · <code>/shop</code> · <code>/snowshop</code> · <code>/grinch</code> · <code>/santa</code> · <code>/game</code>\n\n\
      🌍 <b>Переводчик:</b> ответь на сообщение и напиши\n\
      <code>/tr ru</code> — русский · <code>/tr en</code> — English · <code>/tr he</code> — עברית.\n\
      Любой язык: <code>/tr fr</code>, <code>/tr de</code>, <code>/tr ar</code>… или название — <code>/tr French</code>.\n\
@@ -2876,7 +2882,7 @@ pub fn render_help_users_text() -> String {
     • <code>/queue</code> · <code>/skip</code> · <code>/8d</code> — очередь, скип и 8D-звук 🌀</blockquote>\n\
     <blockquote>🪙 <b>Экономика чата и Казино</b>\n\
     • <code>/bonus</code> · <code>/balance</code> — ежедневный бонус и баланс 💰\n\
-    • <code>/casino [ставка]</code> — рулетка на коины 🎰\n\
+    • <code>/casino</code> — 🎰 слоты 3×3 и Crash (коины или снежинки) · <code>/casino 50</code> — быстрая рулетка\n\
     • <code>/transfer @user [сумма]</code> — перевод другу 💸</blockquote>\n\
     <blockquote>🎮 <b>Развлечения и Движ</b>\n\
     • <code>апекс снежок @user</code> — заморозка на 2 мин ❄️ | <code>/snowtop</code> 🏆\n\

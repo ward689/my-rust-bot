@@ -270,6 +270,10 @@ pub async fn handle_callback_query(
         return crate::advent::handle_callback(bot, q, db, data).await;
     }
 
+    if data.starts_with("cs_") {
+        return crate::child_safety::handle_callback(bot, q, db, cfg, data).await;
+    }
+
     // ⚠️ Двухшаговое подтверждение опасных действий админ-панели.
     if let Some(rest) = data.strip_prefix("admin_confirm_req_") {
         if let Some((action, cid_s)) = rest.split_once('_') {
@@ -1306,6 +1310,20 @@ pub async fn handle_callback_query(
             let text = render_help_shop_text();
             let kb = build_help_keyboard(cid, "shop");
             let _ = bot.edit_message_text(chat_id, message_id, text).parse_mode(ParseMode::Html).reply_markup(kb).await;
+            let _ = bot.answer_callback_query(q.id).await;
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("user_help_short_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            let text = crate::handlers::group::render_help_short_text();
+            let kb = crate::handlers::group::build_help_short_keyboard(cid);
+            let _ = bot
+                .edit_message_text(chat_id, message_id, text)
+                .parse_mode(ParseMode::Html)
+                .reply_markup(kb)
+                .await;
             let _ = bot.answer_callback_query(q.id).await;
             return Ok(());
         }
@@ -2831,22 +2849,14 @@ pub async fn handle_callback_query(
     }
 
     if data == "pm_user_help" {
-        let help_text = "✨ <b>ПРИВЕТ! Я БОТ АПЕКС</b> ✨\n\n\
-            Я защищаю чаты и делаю общение интересным!\n\n\
-            🎮 <b>Команды участника:</b>\n\
-            • <code>/help</code> — меню помощи\n\
-            • <code>апекс снежок @user</code> — бросить снежок ❄️ (кд 30с, заморозка на 2 мин)\n\
-            • <code>/snowtop</code> — таблица лучших снайперов чата 🏆\n\
-            • <code>/crush @username</code> — тайная симпатия (анонимно, бот свяжет при взаимности) 💘\n\
-            • <code>/anon [текст]</code> — анонимная записка в чат 💌\n\
-            • <code>/game</code> — интерактивная Змейка 🐍 на кнопках, Кости 🎲\n\
-            • <code>/war [@user]</code> — объявить дуэль участнику ⚔️\n\
-            • <code>/merry [@user]</code> — сделать предложение руки и сердца 💍\n\
-            • <code>/divorce</code> — подать на развод 💔\n\
-            • <code>/glass [@user]</code> — зеркальный троллинг на 1 минуту 🪞\n\
-            • <code>апекс трек [название]</code> — заказать музыку в голосовой чат 🎵\n\n\
-            <i>Добавьте меня в группу и выдайте права администратора для полноценной защиты чата!</i>";
-        let _ = bot.send_message(teloxide::types::ChatId(user_id as i64), help_text).parse_mode(ParseMode::Html).await;
+        let help_text = crate::handlers::group::render_help_main_text(&q.from.first_name);
+        let default_chat = cfg.default_chat_id.unwrap_or(0);
+        let kb = crate::handlers::group::build_help_keyboard(default_chat, "main");
+        let _ = bot
+            .send_message(teloxide::types::ChatId(user_id as i64), help_text)
+            .parse_mode(ParseMode::Html)
+            .reply_markup(kb)
+            .await;
         let _ = bot.answer_callback_query(q.id).await;
         return Ok(());
     }

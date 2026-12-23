@@ -61,7 +61,7 @@ async fn send_log_card(
     log_channel: i64,
     html: String,
     kb: Option<InlineKeyboardMarkup>,
-) {
+) -> bool {
     let mut req = bot.send_message(ChatId(log_channel), &html).parse_mode(ParseMode::Html);
     if let Some(markup) = kb.clone() {
         req = req.reply_markup(markup);
@@ -71,9 +71,11 @@ async fn send_log_card(
             if kb.is_some() {
                 cache_log_html(sent.chat.id.0, sent.id.0, html);
             }
+            true
         }
         Err(e) => {
             log::warn!("Failed to send log message to {}: {}", log_channel, e);
+            false
         }
     }
 }
@@ -194,12 +196,12 @@ pub async fn log_ai_detection(bot: &Bot, log_channel: i64, entry: AiLogEntry<'_>
     let kb = if entry.user_id > 0 {
         let first_btn = if entry.mute_applied {
             InlineKeyboardButton::callback(
-                "✖ Ложное (Размутить)",
+                "❌ Не нарушение · снять мут",
                 format!("lg_unmute_{}_{}", entry.chat_id, entry.user_id),
             )
         } else {
             InlineKeyboardButton::callback(
-                "🛡 Shield (Исключить)",
+                "❌ Не нарушение · под защиту",
                 format!("lg_shield_{}_{}", entry.chat_id, entry.user_id),
             )
         };
@@ -207,13 +209,13 @@ pub async fn log_ai_detection(bot: &Bot, log_channel: i64, entry: AiLogEntry<'_>
             vec![
                 first_btn,
                 InlineKeyboardButton::callback(
-                    "✓ Верно (Обучить)",
+                    "✅ Нарушение",
                     format!("lg_ok_{}_{}", entry.chat_id, entry.user_id),
                 ),
             ],
             vec![
                 InlineKeyboardButton::callback(
-                    "⏳ Мут 1ч",
+                    "🕐 Мут на 1 час",
                     format!("lg_mute1h_{}_{}", entry.chat_id, entry.user_id),
                 ),
                 InlineKeyboardButton::callback(
@@ -227,6 +229,76 @@ pub async fn log_ai_detection(bot: &Bot, log_channel: i64, entry: AiLogEntry<'_>
     };
 
     send_log_card(bot, log_channel, text, kb).await;
+}
+
+pub struct SevereLogEntry<'a> {
+    pub case_id: &'a str,
+    pub chat_id: i64,
+    pub chat_title: &'a str,
+    pub message_id: i32,
+    pub source_kind: &'a str,
+    pub user_id: u64,
+    pub user_html: &'a str,
+    pub message_text: &'a str,
+    pub reason: &'a str,
+    pub confidence: f32,
+}
+
+/// Карточка тяжёлого ИИ-сигнала: действие не применяется до решения владельца.
+pub async fn log_ai_severe_pending(
+    bot: &Bot,
+    log_channel: i64,
+    entry: SevereLogEntry<'_>,
+) -> bool {
+    let ts = now_local_str();
+    let pct = (entry.confidence * 100.0).clamp(0.0, 100.0);
+    let quote = format_quote(entry.message_text, 1200);
+    let msg_link = if entry.chat_id < 0 && entry.message_id > 0 {
+        let clean = entry.chat_id.to_string();
+        let clean = clean.trim_start_matches("-100");
+        format!(
+            "\n🔗 <a href=\"https://t.me/c/{}/{}\">Открыть сообщение в чате</a>",
+            clean, entry.message_id
+        )
+    } else {
+        String::new()
+    };
+
+    let text = format!(
+        "⚠️ <b>APEX SAFETY // ТРЕБУЕТСЯ РЕШЕНИЕ</b>\n\
+         <code>───────────────────────</code>\n\
+         <b>Чат:</b> <code>{chat_title}</code>\n\
+         <b>Объект:</b> {user_html} [<code>{user_id}</code>]\n\
+         <b>Источник:</b> <code>{source_kind}</code>  |  <b>AI:</b> <code>{pct:.0}%</code>\n\
+         <b>Время:</b> <code>{ts}</code>\n\
+         <b>Сигнал:</b> <i>{reason}</i>\n\n\
+         <b>Сообщение пользователя:</b>\n{quote}{msg_link}\n\n\
+         🛑 <b>Ничего не удалено и не применено.</b>\n\
+         <i>Если это реальное нарушение — нажми «Подтвердить». Тогда бот пришлёт тебе в ЛС выбор меры. \
+         Если это ложное срабатывание — нажми «Не нарушение», и бот запомнит этот пример.</i>",
+        chat_title = html_escape(entry.chat_title),
+        user_html = entry.user_html,
+        user_id = entry.user_id,
+        source_kind = html_escape(entry.source_kind),
+        pct = pct,
+        ts = ts,
+        reason = html_escape(entry.reason),
+        quote = quote,
+        msg_link = msg_link,
+    );
+
+    let kb = InlineKeyboardMarkup::new(vec![
+        vec![InlineKeyboardButton::callback(
+            "✅ Подтвердить",
+            format!("cs_confirm_{}", entry.case_id),
+        )],
+        vec![InlineKeyboardButton::callback(
+            "❌ Не нарушение",
+            format!("cs_reject_{}", entry.case_id),
+        )],
+    ]);
+
+    send_log_card(bot, log_channel, text, Some(kb)).await
 }
 
 pub async fn log_moderation(
@@ -378,17 +450,17 @@ pub async fn log_edited_violation(
         Some(InlineKeyboardMarkup::new(vec![
             vec![
                 InlineKeyboardButton::callback(
-                    "🛡 Shield (Исключить)",
+                    "❌ Не нарушение · под защиту",
                     format!("lg_shield_{}_{}", chat_id, user_id),
                 ),
                 InlineKeyboardButton::callback(
-                    "✓ Верно (Обучить)",
+                    "✅ Нарушение",
                     format!("lg_ok_{}_{}", chat_id, user_id),
                 ),
             ],
             vec![
                 InlineKeyboardButton::callback(
-                    "⏳ Мут 1ч",
+                    "🕐 Мут на 1 час",
                     format!("lg_mute1h_{}_{}", chat_id, user_id),
                 ),
                 InlineKeyboardButton::callback(

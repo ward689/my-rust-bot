@@ -38,11 +38,11 @@ fn push_chat_context(chat_id: i64, author: &str, text: &str) {
     if trimmed.is_empty() || trimmed.starts_with('/') {
         return;
     }
-    let short: String = trimmed.chars().take(120).collect();
+    let short: String = trimmed.chars().take(300).collect();
     if let Ok(mut map) = chat_ctx_map().lock() {
         let q = map.entry(chat_id).or_default();
         q.push_back(format!("{}: {}", author, short));
-        while q.len() > 5 {
+        while q.len() > 24 {
             q.pop_front();
         }
     }
@@ -55,7 +55,7 @@ fn get_chat_context(chat_id: i64, reply_quote: Option<&str>) -> Vec<String> {
         .and_then(|m| m.get(&chat_id).map(|q| q.iter().cloned().collect::<Vec<_>>()))
         .unwrap_or_default();
     if let Some(rq) = reply_quote {
-        let short_rq: String = rq.trim().chars().take(140).collect();
+        let short_rq: String = rq.trim().chars().take(300).collect();
         if !short_rq.is_empty() {
             ctx.push(format!("[Ответ на сообщение: {}]", short_rq));
         }
@@ -545,6 +545,9 @@ pub async fn handle_group_message(
             } else {
                 format!("[Медиа: {}] | Подпись: {}", desc, cap_c)
             };
+            if cap_c.trim().is_empty() {
+                push_chat_context(cid.0, &from_name_c, &log_content_c);
+            }
 
             tokio::spawn(async move {
                 log::info!("Apex Vision: scanning media '{}' from {}", desc, sender_str);
@@ -615,6 +618,7 @@ pub async fn handle_group_message(
                                     let cat_off = chat_opt.as_ref().map(|c| match verdict.severity.as_str() {
                                         "drugs" | "nazism_or_drugs" => c.ai_cat_drugs == "off",
                                         "nazism" => c.ai_cat_nazism == "off",
+                                        "csam" => false,
                                         _ => c.ai_cat_nsfw == "off",
                                     }).unwrap_or(false);
                                     let is_screenshot_hallucination = verdict.severity == "delete_only"
@@ -626,13 +630,37 @@ pub async fn handle_group_message(
                                             || reason_low.contains("скам")
                                             || reason_low.contains("реклам"))
                                         && !["порн", "генитал", "обнаж", "интим", "расчлен", "кров", "суицид"].iter().any(|k| reason_low.contains(k));
-                                    let min_vis_conf = if is_trusted_vis || trust_vis >= 85 {
+                                    let min_vis_conf = if crate::child_safety::is_csam_severity(&verdict.severity) {
+                                        0.55
+                                    } else if is_trusted_vis || trust_vis >= 85 {
                                         0.98
                                     } else if is_severe_ai_verdict(&verdict.severity) {
                                         0.97
                                     } else {
                                         0.90
                                     };
+                                    if crate::child_safety::is_csam_severity(&verdict.severity) {
+                                        if verdict.violation && verdict.confidence >= 0.55 {
+                                            if let Some(uid) = from_uid {
+                                                crate::child_safety::request_confirmation(
+                                                    &bot_c,
+                                                    &db_c,
+                                                    log_cid_c,
+                                                    cid.0,
+                                                    &chat_title_c,
+                                                    msg_id.0,
+                                                    uid.0,
+                                                    &sender_str,
+                                                    "APEX VISION",
+                                                    &log_content_c,
+                                                    &verdict.reason,
+                                                    verdict.confidence,
+                                                )
+                                                .await;
+                                            }
+                                        }
+                                        return;
+                                    }
                                     if verdict.violation && !cat_off && !is_screenshot_hallucination && verdict.confidence >= min_vis_conf {
                                         db_c.inc_vision_blocked().await;
                                         let _ = bot_c.delete_message(cid, msg_id).await;
@@ -1229,13 +1257,19 @@ pub async fn handle_group_message(
                                             cat_ads: &chat.ai_cat_ads,
                                             cat_nsfw: &chat.ai_cat_nsfw,
                                         };
-                                        if let Ok(verdict) = groq::inspect_voice_transcript_with_options(
+                                        if let Ok(mut verdict) = groq::inspect_voice_transcript_with_options(
                                             &http_client,
                                             &cfg.groq_api_key,
                                             &check_text,
                                             &voice_opts,
                                         ).await {
-                                            if verdict.violation && verdict.confidence >= min_conf && !is_bot_admin {
+                                            promote_child_safety_verdict(&mut verdict, &check_text);
+                                            let enough_confidence = if crate::child_safety::is_csam_severity(&verdict.severity) {
+                                                verdict.confidence >= 0.55
+                                            } else {
+                                                verdict.confidence >= min_conf
+                                            };
+                                            if verdict.violation && enough_confidence && !is_bot_admin {
                                                 let media_noun = if is_video_note { "Видео-кружочек" } else { "Голосовое сообщение" };
                                                 execute_ai_verdict_action(
                                                     &bot,
@@ -1331,6 +1365,10 @@ pub async fn handle_group_message(
                 }
                 ActionType::Advent => {
                     let _ = crate::advent::send_panel(&bot, &db, chat_id, from_user.id.0).await;
+                    return Ok(());
+                }
+                ActionType::Translate => {
+                    crate::translator::handle_command(&bot, &msg, &db, &cfg, &http_client).await?;
                     return Ok(());
                 }
                 ActionType::ImmunityCheck => {
@@ -2131,7 +2169,11 @@ pub async fn handle_group_message(
                         .await;
 
                         if let Ok(mut verdict) = verdict_res {
-                            if from_user.is_bot && is_severe_ai_verdict(&verdict.severity) {
+                            promote_child_safety_verdict(&mut verdict, &raw_text);
+                            if from_user.is_bot
+                                && is_severe_ai_verdict(&verdict.severity)
+                                && !crate::child_safety::is_csam_severity(&verdict.severity)
+                            {
                                 verdict.severity = "delete_only".to_string();
                             }
                             let skip_benign_trusted_link = is_trusted_user
@@ -2337,7 +2379,24 @@ pub async fn handle_group_message(
 }
 
 fn is_severe_ai_verdict(severity: &str) -> bool {
-    matches!(severity, "drugs" | "nazism" | "nazism_or_drugs")
+    matches!(severity, "drugs" | "nazism" | "nazism_or_drugs" | "csam")
+}
+
+/// Если ИИ уже увидел нарушение, но назвал явное сексуальное насилие над
+/// ребёнком обычным delete_only — переводим в csam, чтобы сработало только
+/// подтверждение владельцем, а не автоматическая мера.
+fn promote_child_safety_verdict(verdict: &mut crate::groq::AiVerdict, text: &str) {
+    if !verdict.violation || crate::child_safety::is_csam_severity(&verdict.severity) {
+        return;
+    }
+    if !contains_child_safety_stem(&text.to_lowercase()) {
+        return;
+    }
+    if matches!(verdict.severity.as_str(), "delete_only" | "none") {
+        verdict.severity = "csam".to_string();
+        verdict.confidence = verdict.confidence.max(0.75);
+        verdict.reason = format!("Тяжёлый сигнал: {}", verdict.reason);
+    }
 }
 
 async fn execute_ai_verdict_action(
@@ -2353,10 +2412,29 @@ async fn execute_ai_verdict_action(
     raw_content: &str,
     verdict: &crate::groq::AiVerdict,
 ) {
-    let _ = bot.delete_message(ChatId(chat_id), msg_id).await;
-    db.inc_stat_spam(chat_id).await;
     let user_str = format_user(user);
     let log_cid = db.get_log_channel(cfg.log_channel_id).await;
+    // Тяжёлый случай: ничего не удаляем и не применяем до подтверждения владельцем.
+    if crate::child_safety::is_csam_severity(&verdict.severity) {
+        crate::child_safety::request_confirmation(
+            bot,
+            db,
+            log_cid,
+            chat_id,
+            chat_title,
+            msg_id.0,
+            user.id.0,
+            &user_str,
+            source_kind,
+            raw_content,
+            &verdict.reason,
+            verdict.confidence,
+        )
+        .await;
+        return;
+    }
+    let _ = bot.delete_message(ChatId(chat_id), msg_id).await;
+    db.inc_stat_spam(chat_id).await;
     let is_severe = is_severe_ai_verdict(&verdict.severity);
 
     let (action_taken, warn_html, mute_applied) = if is_severe {
@@ -2472,21 +2550,7 @@ pub async fn handle_start_command(
     };
     let chat_id = msg.chat.id.0;
 
-    let welcome_text = format!(
-        "💠 <b>APEX SENTINEL 2027 · ЦЕНТР ЧАТА</b>\n\
-        ━━━━━━━━━━━━━━━\n\
-        <blockquote>👋 Привет, <b>{}</b>!\n\
-        Я <b>Апекс</b> 🛡️ — кибер-защитник группы, нейро-модератор и круглосуточный медиа-центр в голосовом чате.</blockquote>\n\
-        ╭ ⚡ <b>Быстрый старт:</b>\n\
-        ├ 🎵 <code>/play [трек]</code> — музыка 24/7 в войс\n\
-        ├ 🍿 <code>/film [название]</code> — кинозал для всех\n\
-        ├ 📺 <code>/video [название]</code> — клипы с видеопотоком\n\
-        ├ 🗳️ <code>/votemute @username</code> — народный суд (10 голосов)\n\
-        ├ 🪙 <code>/bonus</code> · <code>/casino</code> — коины и рулетка\n\
-        ╰ 💌 <code>/anon [текст]</code> — тайное послание в чат\n\n\
-        ✨ <i>Все команды, игры и справка:</i> <code>/help</code> · <code>/shop</code>",
-        html_escape(&from_user.first_name)
-    );
+    let welcome_text = render_start_short_text(&from_user.first_name);
     let keyboard = build_group_user_keyboard(chat_id);
     if let Ok(sent) = bot.send_message(msg.chat.id, welcome_text).parse_mode(ParseMode::Html).reply_markup(keyboard).await {
         let bot_del = bot.clone();
@@ -2571,13 +2635,12 @@ pub async fn handle_help_command(
     _db: &Database,
     _cfg: &Config,
 ) -> ResponseResult<()> {
-    let from_user = match msg.from.as_ref() {
-        Some(u) => u,
-        None => return Ok(()),
-    };
+    if msg.from.is_none() {
+        return Ok(());
+    }
     let chat_id = msg.chat.id.0;
-    let text = render_help_main_text(&from_user.first_name);
-    let kb = build_help_keyboard(chat_id, "main");
+    let text = render_help_short_text();
+    let kb = build_help_short_keyboard(chat_id);
     if let Ok(sent) = bot.send_message(msg.chat.id, text)
         .parse_mode(ParseMode::Html)
         .reply_markup(kb)
@@ -2752,14 +2815,48 @@ pub fn render_help_main_text(name: &str) -> String {
         ━━━━━━━━━━━━━━━\n\
         <blockquote>👋 Привет, <b>{}</b>!\n\
         <b>Апекс</b> — единый хаб нейро-модерации, круглосуточного войс-медиа, экономики и мини-игр.</blockquote>\n\
-        ╭ ✨ <b>Разделы справочника:</b>\n\
-        ├ 👥 <b>Участникам</b> — музыка, кино, казино, игры, дуэли\n\
-        ├ 🛡️ <b>Админам</b> — санкции, роли, ИИ-щит, вайтлисты\n\
+         ╭ ✨ <b>Разделы справочника:</b>\n\
+         ├ 👥 <b>Участникам</b> — музыка, кино, казино, игры, дуэли\n\
+         ├ 🌍 <b>Переводчик</b> — /tr ru · en · he и любой язык\n\
+         ├ 🛡️ <b>Админам</b> — санкции, роли, ИИ-щит, вайтлисты\n\
         ├ 🚨 <b>Вызов SOS</b> — жалоба через <code>!админ</code> в 1 клик\n\
         ╰ 🛒 <b>Магазин Stars</b> — неприкасаемость, инвайты, разбан\n\n\
         👇 <i>Выберите категорию на кнопках ниже:</i>",
         html_escape(name)
     )
+}
+
+pub fn render_start_short_text(name: &str) -> String {
+    format!(
+        "💠 <b>Apex</b>\nПривет, <b>{}</b>! Я на страже чата.\n\n<code>/help</code> — помощь",
+        html_escape(name)
+    )
+}
+
+pub fn render_help_short_text() -> String {
+    "💠 <b>Apex · помощь</b>\n\n\
+     <code>/start</code> · <code>/help</code> · <code>/advent</code> · <code>/shop</code> · <code>/snowshop</code> · <code>/grinch</code> · <code>/santa</code> · <code>/game</code>\n\n\
+     🌍 <b>Переводчик:</b> ответь на сообщение и напиши\n\
+     <code>/tr ru</code> — русский · <code>/tr en</code> — English · <code>/tr he</code> — עברית.\n\
+     Любой язык: <code>/tr fr</code>, <code>/tr de</code>, <code>/tr ar</code>… или название — <code>/tr French</code>.\n\
+     Без ответа: <code>/tr en текст</code>.\n\n\
+     📚 Остальные команды — в личке с ботом: <code>/help</code>.".to_string()
+}
+
+pub fn build_help_short_keyboard(chat_id: i64) -> InlineKeyboardMarkup {
+    InlineKeyboardMarkup::new(vec![
+        vec![InlineKeyboardButton::callback(
+            "📚 Все команды в ЛС",
+            "pm_user_help".to_string(),
+        )],
+        vec![
+            InlineKeyboardButton::callback(
+                "⬅️ В меню",
+                format!("open_user_menu_{}", chat_id),
+            ),
+            InlineKeyboardButton::callback("✖ Закрыть", "close_panel_0".to_string()),
+        ],
+    ])
 }
 
 pub fn render_help_users_text() -> String {
@@ -2782,6 +2879,10 @@ pub fn render_help_users_text() -> String {
     • <code>/crush @user</code> — симпатия 💘 | <code>/anon [текст]</code> — анонимка 💌\n\
     • <code>/glass @user</code> — зеркало 1м 🪞 | <code>/cookie</code> 🥠 | <code>/grinch</code> 🎄 — операция «Гринч»\n\
     • <code>/advent</code> 🎄 — адвент-календарь: 8 окошек с подарками (24–31 декабря)</blockquote>\n\
+    <blockquote>🌍 <b>Переводчик</b>\n\
+    • Ответь на сообщение: <code>/tr ru</code> — русский · <code>/tr en</code> — English · <code>/tr he</code> — עברית\n\
+    • Любой язык: <code>/tr fr</code>, <code>/tr de</code>… или название — <code>/tr French</code>\n\
+    • Без reply: <code>/tr en текст</code></blockquote>\n\
     ⚡ <b>Экстренный вызов:</b> <code>!админ</code> или <code>/report</code> <i>(в reply)</i>".to_string()
 }
 
@@ -4265,64 +4366,22 @@ pub async fn refresh_admin_panel(
 }
 
 pub fn render_user_menu_text(user: &teloxide::types::User) -> String {
-    let name = &user.first_name;
-    format!(
-        "💠 <b>APEX 2027 · ХАБ УЧАСТНИКА</b>\n\
-        ━━━━━━━━━━━━━━━\n\
-        👋 Привет, <b>{}</b>! Весь интерактив группы в одном меню:\n\n\
-        <blockquote>🎵 <b>Музыка, Кинозал и Радио 24/7</b>\n\
-        • <code>/play [трек]</code> (или <code>апекс трек</code>) — музыка в войс 🎧\n\
-        • <code>/kino [жанр/тема]</code> — Кино-тендер (100+ фильмов/аниме/сериалов) 🍿\n\
-        • <code>/video [клип]</code> · <code>/film [фильм]</code> · <code>/serial</code> — видео и кино 🎬\n\
-        • <code>/queue</code> · <code>/skip</code> · <code>/8d</code> — очередь, скип и 8D-звук 🌀\n\
-        • <code>апекс радио [станция]</code> — эфир 24/7 <i>(админы)</i> 📻</blockquote>\n\
-        <blockquote>🪙 <b>Экономика, Суд и Цитаты</b>\n\
-        • <code>/bonus</code> · <code>/balance</code> · <code>/casino [ставка]</code> · <code>/transfer</code> 💰\n\
-        • <code>/votemute @user</code> — народный суд (10 голосов = мут 30м) ⚖️\n\
-        • <code>/q</code> <i>(reply)</i> · <code>/база</code> — золотой фонд цитат 📜</blockquote>\n\
-        <blockquote>🎮 <b>Игры, Движ и Звуковые мемы</b>\n\
-        • <code>/game</code> — Змейка 🐍 / Кости 🎲 | <code>/war @user</code> — дуэль ⚔️\n\
-        • <code>апекс снежок @user</code> ❄️ | <code>/merry</code> 💍 | <code>/crush</code> 💘\n\
-        • <code>/anon</code> 💌 | <code>/glass</code> 🪞 | <code>/cookie</code> 🥠 | <code>/grinch</code> 🎄 — операция «Гринч»\n\
-        • <code>/advent</code> 🎄 — адвент-календарь: 8 окошек с подарками (24–31 декабря)\n\
-        • <code>/sfx</code>: <code>bruh</code> · <code>airhorn</code> · <code>fart</code> · <code>bass</code> 🔊</blockquote>\n\
-        🛡️ <b>Админам:</b> <code>/settings</code> или <code>апекс</code>\n\
-        👇 <i>Быстрый запуск по кнопкам ниже:</i>",
-        html_escape(name)
-    )
+    render_start_short_text(&user.first_name)
 }
 
 pub fn build_group_user_keyboard(chat_id: i64) -> InlineKeyboardMarkup {
     InlineKeyboardMarkup::new(vec![
         vec![
-            InlineKeyboardButton::callback("🥠 Печенье 2027", "user_cookie".to_string()),
-            InlineKeyboardButton::callback("🎄 Операция «Гринч»", "user_tree".to_string()),
-        ],
-        vec![
-            InlineKeyboardButton::callback("🎧 Муз. Плеер", "user_track_help".to_string()),
+            InlineKeyboardButton::callback("🎄 Гринч", "user_tree".to_string()),
             InlineKeyboardButton::callback("🎅 Дед Мороз", "user_santa".to_string()),
         ],
         vec![
-            InlineKeyboardButton::callback("❄️ Снежная лавка", "snowshop_open".to_string()),
+            InlineKeyboardButton::callback("🎁 Адвент", "advent_panel".to_string()),
+            InlineKeyboardButton::callback("❄️ Лавка", "snowshop_open".to_string()),
         ],
         vec![
-            InlineKeyboardButton::callback("🎄 Адвент-календарь", "advent_panel".to_string()),
-        ],
-        vec![
-            InlineKeyboardButton::callback("🐍 Играть в Змейку", "play_snake_now".to_string()),
-            InlineKeyboardButton::callback("🎲 Бросить кости", "play_dice_now".to_string()),
-        ],
-        vec![
-            InlineKeyboardButton::callback("⚔️ Дуэль (/war)", "help_war".to_string()),
-            InlineKeyboardButton::callback("💍 Свадьба (/merry)", "help_merry".to_string()),
-        ],
-        vec![
-            InlineKeyboardButton::callback("💌 Анонимка (/anon)", "help_anon".to_string()),
-            InlineKeyboardButton::callback("💘 Симпатии (/crush)", "help_crush".to_string()),
-        ],
-        vec![
-            InlineKeyboardButton::callback("🪞 Зеркало (/glass)", "help_glass".to_string()),
-            InlineKeyboardButton::callback("🔐 Панель управления", format!("admin_login_{}", chat_id)),
+            InlineKeyboardButton::callback("📖 Помощь", format!("user_help_short_{}", chat_id)),
+            InlineKeyboardButton::callback("📚 Всё в ЛС", "pm_user_help".to_string()),
         ],
     ])
 }
@@ -6054,6 +6113,9 @@ async fn execute_command(
         ActionType::Advent => {
             let _ = crate::advent::send_panel(bot, db, msg.chat.id.0, from_user.id.0).await;
         }
+        ActionType::Translate => {
+            crate::translator::handle_command(bot, msg, db, cfg, http_client).await?;
+        }
         ActionType::Captcha { .. } => {
             handle_captcha_command(bot, msg, db, cfg, from_user, target_user).await?;
         }
@@ -6472,6 +6534,12 @@ fn build_ai_inspection_input(
     sender: &teloxide::types::User,
 ) -> String {
     let mut parts = vec![cleaned_text.to_string()];
+    let author = sender
+        .username
+        .as_ref()
+        .map(|u| format!("{} (@{})", sender.first_name, u))
+        .unwrap_or_else(|| sender.first_name.clone());
+    parts.push(format!("[Автор: {} | ID: {}]", author, sender.id.0));
     if sender.is_bot {
         let bname = sender.username.as_deref().unwrap_or(&sender.first_name);
         parts.push(format!("[Отправлено ботом: {}]", bname));
@@ -6826,7 +6894,8 @@ pub fn should_bypass_ai_prefilter(
             || low.contains("http")
             || low.contains("t.me")
             || contains_explicit_drug_stem(&low)
-            || contains_explicit_nazi_or_violence_stem(&low);
+            || contains_explicit_nazi_or_violence_stem(&low)
+            || contains_child_safety_stem(&low);
         return trimmed.chars().count() <= 6 && !has_cue;
     }
 
@@ -6965,6 +7034,29 @@ fn is_benign_instagram_chatter(text: &str, meta: &ExtractedMessageMeta) -> bool 
     !AD_CUES.iter().any(|cue| low.contains(cue))
 }
 
+/// Явные признаки сексуального насилия над детьми. Нужны только для того,
+/// чтобы короткие сообщения не терялись в быстром prefilter — решение всё равно
+/// принимает ИИ, а затем владелец в лог-канале.
+fn contains_child_safety_stem(lower: &str) -> bool {
+    const DIRECT: &[&str] = &[
+        "педофил", "педо ", "малолет", "несовершеннолет",
+        "child porn", "csam", "лоликон",
+    ];
+    if DIRECT.iter().any(|stem| lower.contains(stem)) {
+        return true;
+    }
+    let child = ["дет", "ребен", "ребён", "школьниц"]
+        .iter()
+        .any(|stem| lower.contains(stem));
+    let sexual = [
+        "секс", "порн", "интим", "трах", "голый", "голая", "голые", "раздев",
+        "обнаж", "пристан", "ласк", "изнасил",
+    ]
+    .iter()
+    .any(|stem| lower.contains(stem));
+    child && sexual
+}
+
 /// Fast deterministic pre-filter: skips AI completely on clearly harmless casual chatter (< 90 chars)
 /// with zero links, mentions, promo cues, drug stems, or violence/nazi stems.
 pub fn is_obviously_safe_chat_chatter(text: &str, meta: &ExtractedMessageMeta) -> bool {
@@ -6993,6 +7085,7 @@ pub fn is_obviously_safe_chat_chatter(text: &str, meta: &ExtractedMessageMeta) -
         || low.contains('@')
         || contains_explicit_drug_stem(&low)
         || contains_explicit_nazi_or_violence_stem(&low)
+        || contains_child_safety_stem(&low)
     {
         return false;
     }
@@ -7038,6 +7131,11 @@ fn should_apply_ai_verdict_inner(
     cat_mode: &str,
 ) -> bool {
     let min_conf = groq::confidence_threshold(sensitivity);
+    // Для csam порог ниже: это не автоматическая санкция, а сигнал владельцу
+    // на подтверждение в лог-канале. Ложный сигнал безопасен и отклоняется.
+    if verdict.severity == "csam" {
+        return verdict.violation && verdict.confidence >= 0.55;
+    }
     if !verdict.violation || verdict.confidence < min_conf {
         return false;
     }
@@ -8587,7 +8685,8 @@ pub async fn handle_group_edited_message(
             cat_ads: &chat.ai_cat_ads,
             cat_nsfw: &chat.ai_cat_nsfw,
         };
-        if let Ok(verdict) = crate::groq::inspect_content_with_options(&http_client, &cfg.groq_api_key, &ai_input, &ai_opts).await {
+        if let Ok(mut verdict) = crate::groq::inspect_content_with_options(&http_client, &cfg.groq_api_key, &ai_input, &ai_opts).await {
+            promote_child_safety_verdict(&mut verdict, &cleaned_text);
             let skip_benign_trusted_link = is_trusted_user
                 && !is_severe_ai_verdict(&verdict.severity)
                 && is_benign_external_link_only(&cleaned_text, &msg_meta);
@@ -8600,6 +8699,24 @@ pub async fn handle_group_edited_message(
                 effective_sensitivity,
                 &chat,
             ) {
+                if crate::child_safety::is_csam_severity(&verdict.severity) {
+                    let chat_title = msg.chat.title().unwrap_or("Чат");
+                    execute_ai_verdict_action(
+                        &bot,
+                        &db,
+                        &cfg,
+                        chat_id,
+                        chat_title,
+                        msg.id,
+                        from_user,
+                        "ТЕКСТ · ИИ (РЕДАКТИРОВАНИЕ)",
+                        "Отредактированное сообщение",
+                        text,
+                        &verdict,
+                    )
+                    .await;
+                    return Ok(());
+                }
                 violation_reason = Some(format!("AI модерация: {}", verdict.reason));
             }
         }
@@ -8924,6 +9041,49 @@ mod tests {
         assert!(!is_obviously_safe_chat_chatter("Где взять шишки?", &empty));
         assert!(!is_obviously_safe_chat_chatter("1488 зиг хайль", &empty));
         assert!(!is_obviously_safe_chat_chatter("Заходи на http://scam.example", &empty));
+    }
+
+    #[test]
+    fn test_child_safety_csam_is_not_filtered_and_requires_soft_threshold() {
+        let empty = ExtractedMessageMeta::default();
+        assert!(contains_child_safety_stem("изнасилую детей"));
+        assert!(contains_child_safety_stem("секс с детьми"));
+        assert!(!contains_child_safety_stem("я люблю детей"));
+        assert!(!contains_child_safety_stem("изнасилую соседа"));
+        assert!(!is_obviously_safe_chat_chatter("изнасилую детей", &empty));
+
+        let verdict = groq::AiVerdict {
+            violation: true,
+            severity: "csam".to_string(),
+            reason: "Прямая угроза сексуального насилия над детьми".to_string(),
+            confidence: 0.6,
+        };
+        assert!(should_apply_ai_verdict(
+            &verdict,
+            "изнасилую детей",
+            &empty,
+            false,
+            false,
+            2,
+        ));
+
+        let mut ordinary_nsfw = groq::AiVerdict {
+            violation: true,
+            severity: "delete_only".to_string(),
+            reason: "18+ контент".to_string(),
+            confidence: 0.9,
+        };
+        promote_child_safety_verdict(&mut ordinary_nsfw, "изнасилую детей");
+        assert_eq!(ordinary_nsfw.severity, "csam");
+
+        let mut adult_threat = groq::AiVerdict {
+            violation: true,
+            severity: "delete_only".to_string(),
+            reason: "Угроза насилия".to_string(),
+            confidence: 0.9,
+        };
+        promote_child_safety_verdict(&mut adult_threat, "изнасилую соседа");
+        assert_eq!(adult_threat.severity, "delete_only");
     }
 
     #[test]

@@ -167,6 +167,29 @@ pub struct AiFeedbackExample {
     pub added_at: i64,
 }
 
+/// Тяжёлый случай ИИ (сексуальное насилие над детьми), который нельзя
+/// применять автоматически: сначала подтверждение владельца в лог-канале.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SevereModerationCase {
+    pub id: String,
+    pub chat_id: i64,
+    pub chat_title: String,
+    pub message_id: i32,
+    pub user_id: u64,
+    pub user_html: String,
+    pub source_kind: String,
+    pub content: String,
+    pub reason: String,
+    pub confidence: f32,
+    pub created_at: i64,
+    /// "pending" | "confirmed" | "rejected" | "done"
+    pub state: String,
+    pub confirmed_by: Option<u64>,
+    pub log_channel_id: Option<i64>,
+    pub log_message_id: Option<i32>,
+    pub resolution: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ActiveCaptcha {
     pub chat_id: i64,
@@ -580,6 +603,8 @@ pub struct AppData {
     #[serde(default)]
     pub ai_feedback_examples: Vec<AiFeedbackExample>,
     #[serde(default)]
+    pub severe_cases: HashMap<String, SevereModerationCase>,
+    #[serde(default)]
     pub global_banned_users: HashSet<u64>,
     #[serde(default)]
     pub false_positive_word_hits: HashMap<String, u32>,
@@ -743,6 +768,7 @@ impl Default for AppData {
             ai_provider: default_ai_provider(),
             local_ai_model: default_local_ai_model(),
             ai_feedback_examples: Vec::new(),
+            severe_cases: HashMap::new(),
             global_banned_users: HashSet::new(),
             false_positive_word_hits: HashMap::new(),
             ai_auto_learn: true,
@@ -3397,6 +3423,138 @@ impl Database {
             d.ai_feedback_examples.clear();
         }
         self.save().await;
+    }
+
+    /// Запоминает пример владельца принудительно и не зависит от ai_auto_learn.
+    pub async fn add_ai_feedback_example_forced(
+        &self,
+        text: String,
+        is_violation: bool,
+        note: String,
+    ) {
+        let clean = text.trim().to_string();
+        if clean.is_empty() {
+            return;
+        }
+        {
+            let mut d = self.data.write().await;
+            if is_violation {
+                d.ai_confirmed_ok = d.ai_confirmed_ok.saturating_add(1);
+            } else {
+                d.ai_false_positives = d.ai_false_positives.saturating_add(1);
+            }
+            let limit = d.ai_memory_limit.clamp(15, 50);
+            d.ai_feedback_examples.retain(|e| e.text != clean);
+            d.ai_feedback_examples.push(AiFeedbackExample {
+                text: clean,
+                is_violation,
+                note,
+                added_at: chrono::Utc::now().timestamp(),
+            });
+            if d.ai_feedback_examples.len() > limit {
+                let drop_count = d.ai_feedback_examples.len() - limit;
+                d.ai_feedback_examples.drain(0..drop_count);
+            }
+        }
+        self.save().await;
+    }
+
+    /// Создаёт дело для подтверждения владельцем. Повторный ИИ-детект того же
+    /// сообщения не создаёт дубль, пока дело ещё живо.
+    pub async fn create_severe_case(&self, case: SevereModerationCase) -> bool {
+        let inserted = {
+            let mut d = self.data.write().await;
+            let exists = d
+                .severe_cases
+                .values()
+                .any(|c| c.chat_id == case.chat_id && c.message_id == case.message_id);
+            if exists {
+                false
+            } else {
+                d.severe_cases.insert(case.id.clone(), case);
+                true
+            }
+        };
+        if inserted {
+            self.save().await;
+        }
+        inserted
+    }
+
+    pub async fn get_severe_case(&self, case_id: &str) -> Option<SevereModerationCase> {
+        let d = self.data.read().await;
+        d.severe_cases.get(case_id).cloned()
+    }
+
+    /// true, если владелец уже отклонял точно такой же текст как «не нарушение».
+    pub async fn is_rejected_severe_content(&self, text: &str) -> bool {
+        let needle = text.trim().to_lowercase();
+        if needle.is_empty() {
+            return false;
+        }
+        let d = self.data.read().await;
+        d.severe_cases.values().any(|c| {
+            c.state == "rejected" && c.content.trim().to_lowercase() == needle
+        })
+    }
+
+    pub async fn update_severe_case<F>(
+        &self,
+        case_id: &str,
+        update: F,
+    ) -> Option<SevereModerationCase>
+    where
+        F: FnOnce(&mut SevereModerationCase) + Send,
+    {
+        let updated = {
+            let mut d = self.data.write().await;
+            d.severe_cases.get_mut(case_id).map(|case| {
+                update(case);
+                case.clone()
+            })
+        };
+        if updated.is_some() {
+            self.save().await;
+        }
+        updated
+    }
+
+    /// Переводит pending → confirmed. Возвращает дело только первому нажавшему.
+    pub async fn confirm_severe_case(
+        &self,
+        case_id: &str,
+        admin_id: u64,
+        log_channel_id: i64,
+        log_message_id: i32,
+    ) -> Option<SevereModerationCase> {
+        let updated = {
+            let mut d = self.data.write().await;
+            d.severe_cases.get_mut(case_id).and_then(|case| {
+                if case.state != "pending" {
+                    return None;
+                }
+                case.state = "confirmed".to_string();
+                case.confirmed_by = Some(admin_id);
+                case.log_channel_id = Some(log_channel_id);
+                case.log_message_id = Some(log_message_id);
+                Some(case.clone())
+            })
+        };
+        if updated.is_some() {
+            self.save().await;
+        }
+        updated
+    }
+
+    pub async fn delete_severe_case(&self, case_id: &str) -> bool {
+        let removed = {
+            let mut d = self.data.write().await;
+            d.severe_cases.remove(case_id).is_some()
+        };
+        if removed {
+            self.save().await;
+        }
+        removed
     }
 
     pub async fn toggle_chat_double_judge(&self, chat_id: i64) -> bool {

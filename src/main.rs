@@ -1,4 +1,5 @@
 mod advent;
+mod child_safety;
 mod config;
 mod db;
 mod deobfuscate;
@@ -10,6 +11,7 @@ mod kino;
 mod logger;
 mod parser;
 mod snowshop;
+mod translator;
 
 use config::Config;
 use db::Database;
@@ -108,34 +110,25 @@ async fn async_main() {
     };
     log::info!("Bot @{} successfully connected!", me.username());
 
-    // Видимое меню команд Telegram. /advent должен быть на виду у всех.
+    // Короткое видимое меню: только основные команды. Остальное — в /help боту в ЛС.
     let bot_commands = vec![
-        teloxide::types::BotCommand::new("start", "🏠 Главное меню"),
-        teloxide::types::BotCommand::new("help", "📖 Справка по командам"),
-        teloxide::types::BotCommand::new("advent", "🎄 Адвент-календарь (24–31 декабря)"),
-        teloxide::types::BotCommand::new("shop", "🛒 Магазин за коины"),
-        teloxide::types::BotCommand::new("snowshop", "❄️ Снежная лавка за снежинки"),
-        teloxide::types::BotCommand::new("grinch", "😈 Операция «Гринч»"),
-        teloxide::types::BotCommand::new("santa", "🎅 Дед Мороз и зимний топ"),
-        teloxide::types::BotCommand::new("cookie", "🥠 Печенье с предсказанием"),
-        teloxide::types::BotCommand::new("bonus", "🎁 Ежедневный бонус"),
-        teloxide::types::BotCommand::new("balance", "💰 Мой баланс"),
-        teloxide::types::BotCommand::new("game", "🎮 Играть: Змейка и Кости"),
+        teloxide::types::BotCommand::new("start", "Старт"),
+        teloxide::types::BotCommand::new("help", "Помощь"),
+        teloxide::types::BotCommand::new("translate", "Переводчик"),
+        teloxide::types::BotCommand::new("advent", "Адвент"),
+        teloxide::types::BotCommand::new("shop", "Магазин"),
+        teloxide::types::BotCommand::new("snowshop", "Снежная лавка"),
+        teloxide::types::BotCommand::new("grinch", "Гринч"),
+        teloxide::types::BotCommand::new("santa", "Дед Мороз"),
+        teloxide::types::BotCommand::new("game", "Игры"),
     ];
     if let Err(e) = bot.set_my_commands(bot_commands).await {
         log::warn!("Failed to set Telegram command menu: {}", e);
     }
 
     let startup_notice = format!(
-        "🚀 <b>Апекс успешно запущен и готов к работе!</b>\n\n\
-        👤 <b>Профиль:</b> @{}\n\
-        🆔 <b>ID:</b> <code>{}</code>\n\
-        🛡️ <b>Фильтрация чата:</b> Активна\n\
-        🎙️ <b>Сканирование войсов/кружков:</b> Активно\n\
-        💥 <b>Anti-Nuke защита:</b> В строю\n\
-        🎮 <b>Модули:</b> Музыка, Кино, Игры, Ёлка",
-        me.username(),
-        me.id.0
+        "🚀 <b>Apex запущен</b>\n👤 @{}",
+        me.username()
     );
     let _ = logger::log_system_event(&bot, cfg.log_channel_id, &startup_notice).await;
 

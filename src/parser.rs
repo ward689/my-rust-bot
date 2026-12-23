@@ -72,6 +72,7 @@ pub enum ActionType {
     Shop,
     SnowShop,
     Advent,
+    Translate,
     ImmunityCheck,
     ImmunitySet { duration_secs: i64 },
     ImmunityRemove,
@@ -122,6 +123,21 @@ pub fn parse_apex_command(text: &str) -> Option<ParsedCommand> {
     {
         return Some(ParsedCommand {
             action: ActionType::Help,
+            target_username: None,
+            target_id: None,
+        });
+    }
+
+    // /tr <язык> [текст] и /translate <язык> [текст]. /transfer сюда не попадает.
+    let first_cmd = trimmed
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    let first_cmd = first_cmd.split('@').next().unwrap_or("");
+    if matches!(first_cmd, "/tr" | "/translate" | "/trans" | "/перевести") {
+        return Some(ParsedCommand {
+            action: ActionType::Translate,
             target_username: None,
             target_id: None,
         });
@@ -1780,4 +1796,25 @@ pub fn parse_sub_timed_target(args: &[&str], default_secs: i64) -> (Option<Strin
         i += 1;
     }
     (target_username, target_id, duration_secs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translator_does_not_shadow_coin_transfer() {
+        assert!(matches!(
+            parse_apex_command("/tr en Привет").map(|c| c.action),
+            Some(ActionType::Translate)
+        ));
+        assert!(matches!(
+            parse_apex_command("/translate he שלום").map(|c| c.action),
+            Some(ActionType::Translate)
+        ));
+        assert!(matches!(
+            parse_apex_command("/transfer @user 10").map(|c| c.action),
+            Some(ActionType::Transfer { .. })
+        ));
+    }
 }

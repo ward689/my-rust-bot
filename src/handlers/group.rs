@@ -4388,7 +4388,7 @@ pub fn render_user_menu_text(user: &teloxide::types::User) -> String {
 pub fn build_group_user_keyboard(chat_id: i64) -> InlineKeyboardMarkup {
     InlineKeyboardMarkup::new(vec![
         vec![
-            InlineKeyboardButton::callback("🎄 Гринч", "user_tree".to_string()),
+            InlineKeyboardButton::callback("🎰 Казино", "casino_lobby".to_string()),
             InlineKeyboardButton::callback("🎅 Дед Мороз", "user_santa".to_string()),
         ],
         vec![

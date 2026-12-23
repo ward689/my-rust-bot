@@ -3063,8 +3063,11 @@ pub async fn handle_callback_query(
     }
 
     if data == "user_tree" {
-        let _ = crate::grinch::send_panel(&bot, &db, chat_id.0, user_id).await;
-        let _ = bot.answer_callback_query(q.id).await;
+        let _ = bot
+            .answer_callback_query(q.id)
+            .text("📊 Штаб Гринча теперь открывается командой /grinch")
+            .show_alert(true)
+            .await;
         return Ok(());
     }
 

@@ -238,7 +238,8 @@ pub fn render_announcement() -> String {
          ╭ 📅 <b>Когда играем:</b> 23 декабря 00:00 — 31 декабря 23:59\n\
          ├ 🧩 <b>Как играть:</b> Гринч будет подкидывать загадки в чат. Первый, кто напишет правильный ответ, забирает награду.\n\
          ├ 🎁 <b>Награда:</b> от +10 ❄️ и +75 🪙 до +35 ❄️ и +300 🪙 — зависит от сложности.\n\
-         ╰ 💡 <b>Подсказка:</b> нажми на кнопку под загадкой.\n\n\
+         ├ 💡 <b>Подсказка:</b> нажми на кнопку под загадкой.\n\
+         ╰ 📊 <b>Штаб и топ:</b> <code>/grinch</code>\n\n\
          <blockquote>🕊️ <b>1 января 2027, 00:00:</b> новогодняя амнистия — все варны и временные ограничения обнулятся. <b>Баны остаются в силе.</b></blockquote>\n\
          ❄️ <i>Время Израиля (UTC+2). Напиши свой ответ прямо в чат — удачи, спасатель Нового года!</i>",
         grinch_cover(),
@@ -341,10 +342,10 @@ pub async fn post_next_riddle(bot: &Bot, db: &Database, chat_id: i64) -> Option<
     let riddle = riddle(riddle_id)?;
     let (points, coins) = reward_for(riddle.level);
 
-    let keyboard = InlineKeyboardMarkup::new(vec![vec![
-        InlineKeyboardButton::callback("💡 Подсказка", format!("gr_hint_{}", riddle.id)),
-        InlineKeyboardButton::callback("🎄 Штаб Гринча", "user_tree".to_string()),
-    ]]);
+    let keyboard = InlineKeyboardMarkup::new(vec![vec![InlineKeyboardButton::callback(
+        "💡 Подсказка",
+        format!("gr_hint_{}", riddle.id),
+    )]]);
 
     match bot
         .send_message(ChatId(chat_id), render_riddle_message(riddle, points, coins))
@@ -399,7 +400,7 @@ fn render_leaderboard(top: &[(u64, u32, Option<String>, Option<String>)]) -> Str
     out
 }
 
-/// Красивая панель «Штаб Гринча» для /tree, /grinch и кнопки в меню чата.
+/// Панель «Штаб Гринча» для команды /grinch (или /tree). Кнопок в сообщениях нет.
 pub async fn render_panel(db: &Database, chat_id: i64, user_id: u64) -> String {
     let now = Utc::now().timestamp();
     let start = event_start_ts();
@@ -523,16 +524,12 @@ pub async fn send_panel(
 }
 
 async fn send_announcement(bot: &Bot, db: &Database, chat_id: i64) -> bool {
-    let keyboard = InlineKeyboardMarkup::new(vec![
-        vec![InlineKeyboardButton::callback(
+    let keyboard = InlineKeyboardMarkup::new(vec![vec![
+        InlineKeyboardButton::callback(
             "🧩 Получить первую загадку",
             format!("gr_next_{}", chat_id),
-        )],
-        vec![InlineKeyboardButton::callback(
-            "🎄 Штаб Гринча",
-            "user_tree".to_string(),
-        )],
-    ]);
+        ),
+    ]]);
     match bot
         .send_message(ChatId(chat_id), render_announcement())
         .parse_mode(ParseMode::Html)

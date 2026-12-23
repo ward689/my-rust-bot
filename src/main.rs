@@ -1,6 +1,7 @@
 mod advent;
 mod child_safety;
 mod config;
+mod ideas;
 mod db;
 mod deobfuscate;
 mod games;

@@ -1262,7 +1262,19 @@ pub async fn handle_private_message(
                 }
                 return send_main_menu(&bot, msg.chat.id, &db, user_id).await;
             }
+            PendingAction::WaitingForIdeaText { category } => {
+                crate::ideas::finish_submission(&bot, &msg, &db, &category).await?;
+                return Ok(());
+            }
+            PendingAction::WaitingForIdeaReply { idea_id } => {
+                crate::ideas::finish_reply(&bot, &msg, &db, &idea_id).await?;
+                return Ok(());
+            }
         }
+    }
+
+    if crate::ideas::handle_private_command(&bot, &msg, &db).await? {
+        return Ok(());
     }
 
     // Stealth check: if user hasn't unlocked the PM console yet

@@ -1371,6 +1371,10 @@ pub async fn handle_group_message(
                     crate::translator::handle_command(&bot, &msg, &db, &cfg, &http_client).await?;
                     return Ok(());
                 }
+                ActionType::Idea => {
+                    crate::ideas::send_group_redirect(&bot, &msg).await?;
+                    return Ok(());
+                }
                 ActionType::ImmunityCheck => {
                     handle_immunity_check_cmd(&bot, &msg, &db, from_user, cmd.target_username.clone(), cmd.target_id).await?;
                     return Ok(());
@@ -2818,6 +2822,7 @@ pub fn render_help_main_text(name: &str) -> String {
          ╭ ✨ <b>Разделы справочника:</b>\n\
          ├ 👥 <b>Участникам</b> — музыка, кино, казино, игры, дуэли\n\
          ├ 🌍 <b>Переводчик</b> — /tr ru · en · he и любой язык\n\
+         ├ 💡 <b>Идеи и жалобы</b> — /idea в ЛС боту, увидит только владелец\n\
          ├ 🛡️ <b>Админам</b> — санкции, роли, ИИ-щит, вайтлисты\n\
         ├ 🚨 <b>Вызов SOS</b> — жалоба через <code>!админ</code> в 1 клик\n\
         ╰ 🛒 <b>Магазин Stars</b> — неприкасаемость, инвайты, разбан\n\n\
@@ -2840,6 +2845,7 @@ pub fn render_help_short_text() -> String {
      <code>/tr ru</code> — русский · <code>/tr en</code> — English · <code>/tr he</code> — עברית.\n\
      Любой язык: <code>/tr fr</code>, <code>/tr de</code>, <code>/tr ar</code>… или название — <code>/tr French</code>.\n\
      Без ответа: <code>/tr en текст</code>.\n\n\
+     💡 <code>/idea</code> — идея, баг или жалоба владельцу (только в ЛС боту).\n\n\
      📚 Остальные команды — в личке с ботом: <code>/help</code>.".to_string()
 }
 
@@ -2883,6 +2889,10 @@ pub fn render_help_users_text() -> String {
     • Ответь на сообщение: <code>/tr ru</code> — русский · <code>/tr en</code> — English · <code>/tr he</code> — עברית\n\
     • Любой язык: <code>/tr fr</code>, <code>/tr de</code>… или название — <code>/tr French</code>\n\
     • Без reply: <code>/tr en текст</code></blockquote>\n\
+    <blockquote>💡 <b>Apex Idea Box</b>\n\
+    • Напиши боту в ЛС <code>/idea</code> — выбери тип: идея, баг, жалоба, другое.\n\
+    • Можно сразу: <code>/idea текст</code> или <code>/bug описание</code>.\n\
+    • Обращение увидит только владелец Apex и сможет ответить тебе в ЛС.</blockquote>\n\
     ⚡ <b>Экстренный вызов:</b> <code>!админ</code> или <code>/report</code> <i>(в reply)</i>".to_string()
 }
 
@@ -6115,6 +6125,9 @@ async fn execute_command(
         }
         ActionType::Translate => {
             crate::translator::handle_command(bot, msg, db, cfg, http_client).await?;
+        }
+        ActionType::Idea => {
+            crate::ideas::send_group_redirect(bot, msg).await?;
         }
         ActionType::Captcha { .. } => {
             handle_captcha_command(bot, msg, db, cfg, from_user, target_user).await?;

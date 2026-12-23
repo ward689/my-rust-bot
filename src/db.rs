@@ -157,6 +157,8 @@ pub enum PendingAction {
     WaitingForAiWhitelistWords { target_chat_id: i64 },
     WaitingForAiFaq { target_chat_id: i64 },
     WaitingForGlobalBanTarget { target_chat_id: i64 },
+    WaitingForIdeaText { category: String },
+    WaitingForIdeaReply { idea_id: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -188,6 +190,20 @@ pub struct SevereModerationCase {
     pub log_channel_id: Option<i64>,
     pub log_message_id: Option<i32>,
     pub resolution: Option<String>,
+}
+
+/// Обращение участника из Apex Idea Box. Карточка уходит только владельцу.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FeedbackIdea {
+    pub id: String,
+    pub user_id: u64,
+    pub user_name: String,
+    pub username: Option<String>,
+    pub category: String,
+    pub text: String,
+    pub created_at: i64,
+    pub reply: Option<String>,
+    pub replied_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -605,6 +621,8 @@ pub struct AppData {
     #[serde(default)]
     pub severe_cases: HashMap<String, SevereModerationCase>,
     #[serde(default)]
+    pub feedback_ideas: HashMap<String, FeedbackIdea>,
+    #[serde(default)]
     pub global_banned_users: HashSet<u64>,
     #[serde(default)]
     pub false_positive_word_hits: HashMap<String, u32>,
@@ -769,6 +787,7 @@ impl Default for AppData {
             local_ai_model: default_local_ai_model(),
             ai_feedback_examples: Vec::new(),
             severe_cases: HashMap::new(),
+            feedback_ideas: HashMap::new(),
             global_banned_users: HashSet::new(),
             false_positive_word_hits: HashMap::new(),
             ai_auto_learn: true,
@@ -3555,6 +3574,50 @@ impl Database {
             self.save().await;
         }
         removed
+    }
+
+    pub async fn add_feedback_idea(&self, idea: FeedbackIdea) -> bool {
+        let inserted = {
+            let mut d = self.data.write().await;
+            d.feedback_ideas.insert(idea.id.clone(), idea);
+            true
+        };
+        if inserted {
+            self.save().await;
+        }
+        inserted
+    }
+
+    pub async fn get_feedback_idea(&self, idea_id: &str) -> Option<FeedbackIdea> {
+        let d = self.data.read().await;
+        d.feedback_ideas.get(idea_id).cloned()
+    }
+
+    pub async fn set_feedback_idea_reply(
+        &self,
+        idea_id: &str,
+        reply: &str,
+    ) -> Option<FeedbackIdea> {
+        let updated = {
+            let mut d = self.data.write().await;
+            d.feedback_ideas.get_mut(idea_id).map(|idea| {
+                idea.reply = Some(reply.to_string());
+                idea.replied_at = Some(chrono::Utc::now().timestamp());
+                idea.clone()
+            })
+        };
+        if updated.is_some() {
+            self.save().await;
+        }
+        updated
+    }
+
+    pub async fn get_feedback_ideas(&self, limit: usize) -> Vec<FeedbackIdea> {
+        let d = self.data.read().await;
+        let mut ideas: Vec<FeedbackIdea> = d.feedback_ideas.values().cloned().collect();
+        ideas.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        ideas.truncate(limit);
+        ideas
     }
 
     pub async fn toggle_chat_double_judge(&self, chat_id: i64) -> bool {

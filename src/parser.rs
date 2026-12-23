@@ -73,6 +73,7 @@ pub enum ActionType {
     SnowShop,
     Advent,
     Translate,
+    Idea,
     ImmunityCheck,
     ImmunitySet { duration_secs: i64 },
     ImmunityRemove,
@@ -138,6 +139,17 @@ pub fn parse_apex_command(text: &str) -> Option<ParsedCommand> {
     if matches!(first_cmd, "/tr" | "/translate" | "/trans" | "/перевести") {
         return Some(ParsedCommand {
             action: ActionType::Translate,
+            target_username: None,
+            target_id: None,
+        });
+    }
+
+    if matches!(
+        first_cmd,
+        "/idea" | "/идея" | "/feedback" | "/suggest" | "/bug" | "/баг"
+    ) {
+        return Some(ParsedCommand {
+            action: ActionType::Idea,
             target_username: None,
             target_id: None,
         });
@@ -1815,6 +1827,10 @@ mod tests {
         assert!(matches!(
             parse_apex_command("/transfer @user 10").map(|c| c.action),
             Some(ActionType::Transfer { .. })
+        ));
+        assert!(matches!(
+            parse_apex_command("/idea Добавить идею").map(|c| c.action),
+            Some(ActionType::Idea)
         ));
     }
 }

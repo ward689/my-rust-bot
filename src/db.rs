@@ -579,6 +579,16 @@ pub struct AppData {
     pub ai_false_positives: u64,
     #[serde(default)]
     pub winter_points: HashMap<u64, u32>,
+    /// Сколько снежинок пользователь уже потратил в Снежной лавке.
+    /// `winter_points` остаётся суммой заработанного и не уменьшается при покупках.
+    #[serde(default)]
+    pub winter_spent: HashMap<u64, u32>,
+    /// Купленные зимние титулы: user_id -> список ключей титулов.
+    #[serde(default)]
+    pub snow_titles: HashMap<u64, Vec<String>>,
+    /// Выбранный (надетый) зимний титул: user_id -> ключ титула.
+    #[serde(default)]
+    pub snow_active_title: HashMap<u64, String>,
     #[serde(default)]
     pub winter_last_raid_ts: HashMap<i64, i64>,
     #[serde(default)]
@@ -722,6 +732,9 @@ impl Default for AppData {
             ai_confirmed_ok: 0,
             ai_false_positives: 0,
             winter_points: HashMap::new(),
+            winter_spent: HashMap::new(),
+            snow_titles: HashMap::new(),
+            snow_active_title: HashMap::new(),
             winter_last_raid_ts: HashMap::new(),
             winter_finale_sent: HashSet::new(),
             active_santa_riddles: HashMap::new(),
@@ -3436,6 +3449,102 @@ impl Database {
     pub async fn get_winter_points(&self, user_id: u64) -> u32 {
         let d = self.data.read().await;
         d.winter_points.get(&user_id).copied().unwrap_or(0)
+    }
+
+    /// Доступный остаток снежинок = заработано всего − потрачено в лавке.
+    pub async fn get_snow_balance(&self, user_id: u64) -> u32 {
+        let d = self.data.read().await;
+        let earned = d.winter_points.get(&user_id).copied().unwrap_or(0);
+        let spent = d.winter_spent.get(&user_id).copied().unwrap_or(0);
+        earned.saturating_sub(spent)
+    }
+
+    /// Атомарно списывает снежинки. Возвращает новый баланс или None, если не хватает.
+    pub async fn try_spend_snowflakes(&self, user_id: u64, amount: u32) -> Option<u32> {
+        if amount == 0 {
+            return None;
+        }
+        let new_balance = {
+            let mut d = self.data.write().await;
+            let earned = d.winter_points.get(&user_id).copied().unwrap_or(0);
+            let spent = d.winter_spent.get(&user_id).copied().unwrap_or(0);
+            if earned.saturating_sub(spent) < amount {
+                return None;
+            }
+            let new_spent = spent.saturating_add(amount);
+            d.winter_spent.insert(user_id, new_spent);
+            earned.saturating_sub(new_spent)
+        };
+        self.save().await;
+        Some(new_balance)
+    }
+
+    /// Возврат снежинок (например, если Telegram не дал снять мут).
+    pub async fn refund_snowflakes(&self, user_id: u64, amount: u32) -> u32 {
+        let new_balance = {
+            let mut d = self.data.write().await;
+            let spent = d.winter_spent.get(&user_id).copied().unwrap_or(0);
+            let new_spent = spent.saturating_sub(amount);
+            if new_spent == 0 {
+                d.winter_spent.remove(&user_id);
+            } else {
+                d.winter_spent.insert(user_id, new_spent);
+            }
+            let earned = d.winter_points.get(&user_id).copied().unwrap_or(0);
+            earned.saturating_sub(new_spent)
+        };
+        self.save().await;
+        new_balance
+    }
+
+    pub async fn get_snow_titles(&self, user_id: u64) -> Vec<String> {
+        let d = self.data.read().await;
+        d.snow_titles.get(&user_id).cloned().unwrap_or_default()
+    }
+
+    pub async fn get_snow_active_title(&self, user_id: u64) -> Option<String> {
+        let d = self.data.read().await;
+        d.snow_active_title.get(&user_id).cloned()
+    }
+
+    pub async fn grant_snow_title(&self, user_id: u64, key: &str) {
+        {
+            let mut d = self.data.write().await;
+            let owned = d.snow_titles.entry(user_id).or_default();
+            if !owned.iter().any(|existing| existing == key) {
+                owned.push(key.to_string());
+            }
+            d.snow_active_title.insert(user_id, key.to_string());
+        }
+        self.save().await;
+    }
+
+    /// Надеть купленный титул или снять активный (`None`). Возвращает false,
+    /// если титул не куплен.
+    pub async fn set_snow_active_title(&self, user_id: u64, key: Option<&str>) -> bool {
+        let changed = {
+            let mut d = self.data.write().await;
+            match key {
+                Some(title_key) => {
+                    let owned = d
+                        .snow_titles
+                        .get(&user_id)
+                        .map(|v| v.iter().any(|existing| existing == title_key))
+                        .unwrap_or(false);
+                    if owned {
+                        d.snow_active_title.insert(user_id, title_key.to_string());
+                        true
+                    } else {
+                        false
+                    }
+                }
+                None => d.snow_active_title.remove(&user_id).is_some(),
+            }
+        };
+        if changed {
+            self.save().await;
+        }
+        changed
     }
 
     pub async fn get_winter_leaderboard(&self, limit: usize) -> Vec<(u64, u32, Option<String>, Option<String>)> {

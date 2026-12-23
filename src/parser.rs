@@ -70,6 +70,7 @@ pub enum ActionType {
     TimedAnnounce { duration_secs: i64, text: String },
     OnlineAdmins,
     Shop,
+    SnowShop,
     ImmunityCheck,
     ImmunitySet { duration_secs: i64 },
     ImmunityRemove,
@@ -140,6 +141,20 @@ pub fn parse_apex_command(text: &str) -> Option<ParsedCommand> {
     {
         return Some(ParsedCommand {
             action: ActionType::OnlineAdmins,
+            target_username: None,
+            target_id: None,
+        });
+    }
+
+    if lower == "/snowshop"
+        || lower == "/snowshop@apexuserhelperbot"
+        || lower == "/снежлавка"
+        || lower == "/снежнаялавка"
+        || lower == "снежная лавка"
+        || lower == "апекс лавка"
+    {
+        return Some(ParsedCommand {
+            action: ActionType::SnowShop,
             target_username: None,
             target_id: None,
         });

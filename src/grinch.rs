@@ -367,6 +367,12 @@ pub async fn render_panel(db: &Database, chat_id: i64, user_id: u64) -> String {
     let phase = phase_at(now);
     let active = db.get_grinch_riddle(chat_id).await;
     let user_solved = db.get_grinch_solved_count(user_id).await;
+    let snow_title = db.get_snow_active_title(user_id).await;
+    let snow_title_line = snow_title
+        .as_deref()
+        .and_then(crate::snowshop::title_label)
+        .map(|label| format!("🎖 <b>Твой титул:</b> {}\n", esc(label)))
+        .unwrap_or_default();
     let top = db.get_grinch_leaderboard(5).await;
     let amnesty_done = db.is_grinch_amnesty_done().await;
 
@@ -386,12 +392,14 @@ pub async fn render_panel(db: &Database, chat_id: i64, user_id: u64) -> String {
         "{}\n\n{}\n\n\
          {}\n\
          📅 <b>Окно ивента:</b> 23–31 декабря · <i>время Израиля (UTC+2)</i>\n\
-         🏆 <b>Твои победы:</b> <code>{}</code>\n\n\
+         🏆 <b>Твои победы:</b> <code>{}</code>\n\
+         {}\n\
          <b>Топ охотников за праздником:</b>\n{}",
         grinch_cover(),
         grinch_lore(),
         status_line,
         user_solved,
+        snow_title_line,
         render_leaderboard(&top)
     );
 

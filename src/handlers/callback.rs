@@ -153,6 +153,11 @@ pub async fn handle_callback_query(
         None => return Ok(()),
     };
 
+    // ❄️ Снежная лавка (зимняя валюта за загадки и ивенты)
+    if data.starts_with("snowshop_") {
+        return crate::snowshop::handle_callback(bot, q, db, data).await;
+    }
+
     // 0. Quick No-op Handler
     if data == "noop" {
         let _ = bot.answer_callback_query(q.id).await;

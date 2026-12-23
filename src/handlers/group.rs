@@ -1320,6 +1320,10 @@ pub async fn handle_group_message(
                     handle_shop_cmd(&bot, &msg, &db).await?;
                     return Ok(());
                 }
+                ActionType::SnowShop => {
+                    let _ = crate::snowshop::send_shop_panel(&bot, &db, chat_id, from_user.id.0).await;
+                    return Ok(());
+                }
                 ActionType::ImmunityCheck => {
                     handle_immunity_check_cmd(&bot, &msg, &db, from_user, cmd.target_username.clone(), cmd.target_id).await?;
                     return Ok(());
@@ -2822,7 +2826,8 @@ pub fn render_help_shop_text() -> String {
     • ❄️ Снежный щит (24ч) — <b>100 🪙</b>\n\
     • 🪞 Анти-зеркало (24ч) — <b>150 🪙</b>\n\
     • ✨ Золотой VIP — <b>250 🪙</b></blockquote>\n\
-    👇 <i>Открыть витрину покупок прямо сейчас:</i> <code>/shop</code>".to_string()
+    <blockquote>❄️ <b>Снежная лавка:</b> титулы, «Подарок под ёлкой», обмен снежинок на монеты и снятие варнов/мутов</blockquote>\n\
+    👇 <i>Открыть витрину покупок прямо сейчас:</i> <code>/shop</code> · <code>/snowshop</code>".to_string()
 }
 
 pub fn render_admin_panel_text(
@@ -4197,6 +4202,9 @@ pub fn build_group_user_keyboard(chat_id: i64) -> InlineKeyboardMarkup {
         vec![
             InlineKeyboardButton::callback("🎧 Муз. Плеер", "user_track_help".to_string()),
             InlineKeyboardButton::callback("🎅 Дед Мороз", "user_santa".to_string()),
+        ],
+        vec![
+            InlineKeyboardButton::callback("❄️ Снежная лавка", "snowshop_open".to_string()),
         ],
         vec![
             InlineKeyboardButton::callback("🐍 Играть в Змейку", "play_snake_now".to_string()),
@@ -5937,6 +5945,9 @@ async fn execute_command(
         }
         ActionType::Shop => {
             handle_shop_cmd(bot, msg, db).await?;
+        }
+        ActionType::SnowShop => {
+            let _ = crate::snowshop::send_shop_panel(bot, db, msg.chat.id.0, from_user.id.0).await;
         }
         ActionType::Captcha { .. } => {
             handle_captcha_command(bot, msg, db, cfg, from_user, target_user).await?;
@@ -7908,6 +7919,7 @@ pub fn render_shop_main_text(user_coins: i64) -> String {
         ━━━━━━━━━━━━━━━\n\
         💰 <b>Ваш баланс:</b> <code>{}</code> коинов 🪙\n\
         💡 <i>Коины начисляются за общение, /bonus и игры.</i>\n\n\
+        ❄️ <i>Новинка: Снежная лавка — титулы, подарки и снятие наказаний за снежинки.</i>\n\n\
         <blockquote>🪙 <b>Перки и Защита:</b>\n\
         • ⚠️ Снять 1 варн (<code>200 🪙</code>) · ❄️ Снежный щит (<code>100 🪙</code>)\n\
         • 🪞 Анти-зеркало (<code>150 🪙</code>) · ✨ Золотой VIP (<code>250 🪙</code>)</blockquote>\n\
@@ -7988,6 +8000,11 @@ pub fn build_shop_keyboard(chat_id: i64, tab: &str) -> InlineKeyboardMarkup {
             ],
             vec![
                 InlineKeyboardButton::callback("🌟 Эксклюзив (Stars ⭐️)", format!("shop_tab_stars_{}", chat_id)),
+            ],
+            vec![
+                InlineKeyboardButton::callback("❄️ Снежная лавка", "snowshop_open".to_string()),
+            ],
+            vec![
                 InlineKeyboardButton::callback("✖ Закрыть", "close_panel_0".to_string()),
             ],
         ]),

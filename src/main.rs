@@ -8,6 +8,7 @@ mod handlers;
 mod kino;
 mod logger;
 mod parser;
+mod snowshop;
 
 use config::Config;
 use db::Database;

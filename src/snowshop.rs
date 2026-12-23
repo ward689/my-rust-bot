@@ -20,6 +20,7 @@ pub const MUTE_REMOVE_PRICE: u32 = 250;
 pub const EXCHANGE_RATE: i64 = 10;
 const GIFT_TITLE_CHANCE: f64 = 0.12;
 
+#[derive(Clone, Copy)]
 pub struct SnowTitleDef {
     pub key: &'static str,
     pub label: &'static str,
@@ -34,10 +35,30 @@ pub const TITLES: &[SnowTitleDef] = &[
     SnowTitleDef { key: "blizzard", label: "🌪️ Повелитель метели", price: 150 },
 ];
 
+pub const ADVENT_TITLE_KEY: &str = "advent_keeper";
+pub const ADVENT_TITLE_LABEL: &str = "🎁 Хранитель Адвента";
+
 static PURCHASE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::const_new(()));
 
 pub fn title_label(key: &str) -> Option<&'static str> {
-    TITLES.iter().find(|t| t.key == key).map(|t| t.label)
+    if key == ADVENT_TITLE_KEY {
+        Some(ADVENT_TITLE_LABEL)
+    } else {
+        TITLES.iter().find(|t| t.key == key).map(|t| t.label)
+    }
+}
+
+/// Описание титула. Цена 0 означает, что титул нельзя купить — только получить за событие.
+pub fn title_info(key: &str) -> Option<SnowTitleDef> {
+    if key == ADVENT_TITLE_KEY {
+        Some(SnowTitleDef {
+            key: ADVENT_TITLE_KEY,
+            label: ADVENT_TITLE_LABEL,
+            price: 0,
+        })
+    } else {
+        TITLES.iter().find(|t| t.key == key).copied()
+    }
 }
 
 pub fn render_shop_text(
@@ -99,6 +120,17 @@ pub fn build_shop_keyboard(
             ));
         }
         rows.push(row);
+    }
+    if owned.iter().any(|key| key == ADVENT_TITLE_KEY) {
+        let mark = if active_title == Some(ADVENT_TITLE_KEY) {
+            "✅ "
+        } else {
+            "🎖 "
+        };
+        rows.push(vec![InlineKeyboardButton::callback(
+            format!("{}{}", mark, ADVENT_TITLE_LABEL),
+            format!("snowshop_title_{}", ADVENT_TITLE_KEY),
+        )]);
     }
 
     rows.push(vec![InlineKeyboardButton::callback(
@@ -246,7 +278,7 @@ pub async fn handle_callback(
     let _purchase_guard = PURCHASE_LOCK.lock().await;
 
     if let Some(key) = data.strip_prefix("snowshop_title_") {
-        let Some(title) = TITLES.iter().find(|t| t.key == key) else {
+        let Some(title) = title_info(key) else {
             let _ = bot
                 .answer_callback_query(callback_id)
                 .text("❄️ Такого титула нет.")
@@ -264,6 +296,8 @@ pub async fn handle_callback(
             } else {
                 "❄️ Не удалось надеть титул.".to_string()
             }
+        } else if title.price == 0 {
+            "🎁 Этот титул можно получить только за все 8 окон адвент-календаря.".to_string()
         } else if let Some(new_balance) = db.try_spend_snowflakes(user_id, title.price).await {
             db.grant_snow_title(user_id, title.key).await;
             format!(

@@ -1329,6 +1329,10 @@ pub async fn handle_group_message(
                     let _ = crate::snowshop::send_shop_panel(&bot, &db, chat_id, from_user.id.0).await;
                     return Ok(());
                 }
+                ActionType::Advent => {
+                    let _ = crate::advent::send_panel(&bot, &db, chat_id, from_user.id.0).await;
+                    return Ok(());
+                }
                 ActionType::ImmunityCheck => {
                     handle_immunity_check_cmd(&bot, &msg, &db, from_user, cmd.target_username.clone(), cmd.target_id).await?;
                     return Ok(());
@@ -2776,7 +2780,8 @@ pub fn render_help_users_text() -> String {
     • <code>/game</code> — Змейка 🐍 и Кости 🎲 | <code>/war @user</code> — дуэль ⚔️\n\
     • <code>/merry @user</code> / <code>/divorce</code> — свадьба и развод 💍💔\n\
     • <code>/crush @user</code> — симпатия 💘 | <code>/anon [текст]</code> — анонимка 💌\n\
-    • <code>/glass @user</code> — зеркало 1м 🪞 | <code>/cookie</code> 🥠 | <code>/grinch</code> 🎄 — операция «Гринч»</blockquote>\n\
+    • <code>/glass @user</code> — зеркало 1м 🪞 | <code>/cookie</code> 🥠 | <code>/grinch</code> 🎄 — операция «Гринч»\n\
+    • <code>/advent</code> 🎄 — адвент-календарь: 8 окошек с подарками (24–31 декабря)</blockquote>\n\
     ⚡ <b>Экстренный вызов:</b> <code>!админ</code> или <code>/report</code> <i>(в reply)</i>".to_string()
 }
 
@@ -4191,6 +4196,7 @@ pub fn render_user_menu_text(user: &teloxide::types::User) -> String {
         • <code>/game</code> — Змейка 🐍 / Кости 🎲 | <code>/war @user</code> — дуэль ⚔️\n\
         • <code>апекс снежок @user</code> ❄️ | <code>/merry</code> 💍 | <code>/crush</code> 💘\n\
         • <code>/anon</code> 💌 | <code>/glass</code> 🪞 | <code>/cookie</code> 🥠 | <code>/grinch</code> 🎄 — операция «Гринч»\n\
+        • <code>/advent</code> 🎄 — адвент-календарь: 8 окошек с подарками (24–31 декабря)\n\
         • <code>/sfx</code>: <code>bruh</code> · <code>airhorn</code> · <code>fart</code> · <code>bass</code> 🔊</blockquote>\n\
         🛡️ <b>Админам:</b> <code>/settings</code> или <code>апекс</code>\n\
         👇 <i>Быстрый запуск по кнопкам ниже:</i>",
@@ -4210,6 +4216,9 @@ pub fn build_group_user_keyboard(chat_id: i64) -> InlineKeyboardMarkup {
         ],
         vec![
             InlineKeyboardButton::callback("❄️ Снежная лавка", "snowshop_open".to_string()),
+        ],
+        vec![
+            InlineKeyboardButton::callback("🎄 Адвент-календарь", "advent_panel".to_string()),
         ],
         vec![
             InlineKeyboardButton::callback("🐍 Играть в Змейку", "play_snake_now".to_string()),
@@ -5953,6 +5962,9 @@ async fn execute_command(
         }
         ActionType::SnowShop => {
             let _ = crate::snowshop::send_shop_panel(bot, db, msg.chat.id.0, from_user.id.0).await;
+        }
+        ActionType::Advent => {
+            let _ = crate::advent::send_panel(bot, db, msg.chat.id.0, from_user.id.0).await;
         }
         ActionType::Captcha { .. } => {
             handle_captcha_command(bot, msg, db, cfg, from_user, target_user).await?;

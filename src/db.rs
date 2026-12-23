@@ -613,6 +613,10 @@ pub struct AppData {
     pub grinch_last_post: HashMap<i64, i64>,
     #[serde(default)]
     pub grinch_amnesty_2027_done: bool,
+    #[serde(default)]
+    pub advent_claimed: HashMap<u64, Vec<u8>>,
+    #[serde(default)]
+    pub advent_grand_claimed: HashSet<u64>,
 }
 
 fn default_ai_mem_limit() -> usize {
@@ -749,6 +753,8 @@ impl Default for AppData {
             grinch_announced: HashSet::new(),
             grinch_last_post: HashMap::new(),
             grinch_amnesty_2027_done: false,
+            advent_claimed: HashMap::new(),
+            advent_grand_claimed: HashSet::new(),
         }
     }
 }
@@ -3533,6 +3539,58 @@ impl Database {
     pub async fn get_winter_points(&self, user_id: u64) -> u32 {
         let d = self.data.read().await;
         d.winter_points.get(&user_id).copied().unwrap_or(0)
+    }
+
+    /// Начисляет снежинки (например, за адвент-календарь).
+    pub async fn add_winter_points(&self, user_id: u64, amount: u32) -> u32 {
+        let new_total = {
+            let mut d = self.data.write().await;
+            let entry = d.winter_points.entry(user_id).or_insert(0);
+            *entry = entry.saturating_add(amount);
+            *entry
+        };
+        self.save().await;
+        new_total
+    }
+
+    pub async fn get_advent_claimed(&self, user_id: u64) -> Vec<u8> {
+        let d = self.data.read().await;
+        d.advent_claimed.get(&user_id).cloned().unwrap_or_default()
+    }
+
+    /// Атомарно отмечает окошко открытым. false — если оно уже было открыто.
+    pub async fn claim_advent_day(&self, user_id: u64, day: u8) -> bool {
+        let newly_claimed = {
+            let mut d = self.data.write().await;
+            let claimed = d.advent_claimed.entry(user_id).or_default();
+            if claimed.contains(&day) {
+                false
+            } else {
+                claimed.push(day);
+                claimed.sort_unstable();
+                true
+            }
+        };
+        if newly_claimed {
+            self.save().await;
+        }
+        newly_claimed
+    }
+
+    pub async fn is_advent_grand_claimed(&self, user_id: u64) -> bool {
+        let d = self.data.read().await;
+        d.advent_grand_claimed.contains(&user_id)
+    }
+
+    pub async fn claim_advent_grand(&self, user_id: u64) -> bool {
+        let newly_claimed = {
+            let mut d = self.data.write().await;
+            d.advent_grand_claimed.insert(user_id)
+        };
+        if newly_claimed {
+            self.save().await;
+        }
+        newly_claimed
     }
 
     /// Доступный остаток снежинок = заработано всего − потрачено в лавке.

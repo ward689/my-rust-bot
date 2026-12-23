@@ -1,3 +1,4 @@
+mod advent;
 mod config;
 mod db;
 mod deobfuscate;
@@ -106,6 +107,24 @@ async fn async_main() {
         }
     };
     log::info!("Bot @{} successfully connected!", me.username());
+
+    // Видимое меню команд Telegram. /advent должен быть на виду у всех.
+    let bot_commands = vec![
+        teloxide::types::BotCommand::new("start", "🏠 Главное меню"),
+        teloxide::types::BotCommand::new("help", "📖 Справка по командам"),
+        teloxide::types::BotCommand::new("advent", "🎄 Адвент-календарь (24–31 декабря)"),
+        teloxide::types::BotCommand::new("shop", "🛒 Магазин за коины"),
+        teloxide::types::BotCommand::new("snowshop", "❄️ Снежная лавка за снежинки"),
+        teloxide::types::BotCommand::new("grinch", "😈 Операция «Гринч»"),
+        teloxide::types::BotCommand::new("santa", "🎅 Дед Мороз и зимний топ"),
+        teloxide::types::BotCommand::new("cookie", "🥠 Печенье с предсказанием"),
+        teloxide::types::BotCommand::new("bonus", "🎁 Ежедневный бонус"),
+        teloxide::types::BotCommand::new("balance", "💰 Мой баланс"),
+        teloxide::types::BotCommand::new("game", "🎮 Играть: Змейка и Кости"),
+    ];
+    if let Err(e) = bot.set_my_commands(bot_commands).await {
+        log::warn!("Failed to set Telegram command menu: {}", e);
+    }
 
     let startup_notice = format!(
         "🚀 <b>Апекс успешно запущен и готов к работе!</b>\n\n\

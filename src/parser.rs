@@ -71,6 +71,7 @@ pub enum ActionType {
     OnlineAdmins,
     Shop,
     SnowShop,
+    Advent,
     ImmunityCheck,
     ImmunitySet { duration_secs: i64 },
     ImmunityRemove,
@@ -141,6 +142,22 @@ pub fn parse_apex_command(text: &str) -> Option<ParsedCommand> {
     {
         return Some(ParsedCommand {
             action: ActionType::OnlineAdmins,
+            target_username: None,
+            target_id: None,
+        });
+    }
+
+    if lower == "/advent"
+        || lower == "/advent@apexuserhelperbot"
+        || lower == "/адвент"
+        || lower == "/адвент@apexuserhelperbot"
+        || lower == "/календарь"
+        || lower == "адвент"
+        || lower == "адвент-календарь"
+        || lower == "адвент календарь"
+    {
+        return Some(ParsedCommand {
+            action: ActionType::Advent,
             target_username: None,
             target_id: None,
         });

@@ -19,9 +19,45 @@ use tokio::sync::Mutex;
 
 pub const TOTAL_RIDDLES: usize = 300;
 pub const RIDDLE_ROTATE_SECS: i64 = 4 * 60 * 60;
+/// После правильного ответа новая загадка появляется не раньше чем через 2 часа.
+pub const RIDDLE_SOLVE_COOLDOWN_SECS: i64 = 2 * 60 * 60;
 pub const EVENT_TZ_OFFSET_SECS: i32 = 2 * 60 * 60;
 
 static RIDDLE_POST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::const_new(()));
+
+/// Сколько ещё ждать после последнего правильного ответа (0 — кулдауна нет).
+pub fn solve_cooldown_remaining(now: i64, solved_at: i64) -> i64 {
+    if solved_at <= 0 {
+        return 0;
+    }
+    (solved_at + RIDDLE_SOLVE_COOLDOWN_SECS - now).max(0)
+}
+
+pub fn format_cooldown_remaining(seconds: i64) -> String {
+    let minutes = ((seconds.max(0) + 59) / 60).max(1);
+    if minutes >= 60 {
+        let hours = minutes / 60;
+        let rest = minutes % 60;
+        if rest == 0 {
+            format!("{} ч", hours)
+        } else {
+            format!("{} ч {} мин", hours, rest)
+        }
+    } else {
+        format!("{} мин", minutes)
+    }
+}
+
+/// Нужно ли планировщику пытаться выложить новую загадку (без учёта active).
+pub fn is_riddle_due(now: i64, last_post: i64, solved_at: i64, quiet_hours: bool) -> bool {
+    if quiet_hours {
+        return false;
+    }
+    if solved_at > 0 {
+        return solve_cooldown_remaining(now, solved_at) == 0;
+    }
+    last_post == 0 || now - last_post >= RIDDLE_ROTATE_SECS
+}
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct GrinchRiddle {
@@ -242,14 +278,15 @@ pub fn render_solved_message(
          💡 <b>Правильный ответ:</b> <code>{}</code>\n\n\
          🎁 <b>Награда:</b> +{} ❄️ и +{} 🪙\n\
          🏆 <b>Личных побед:</b> {}\n\n\
-         🎄 <i>Праздник спасён ещё на один кусочек! Следующая загадка появится позже.</i>",
+         🎄 <i>Праздник спасён ещё на один кусочек! Следующая загадка появится через {} ч.</i>",
         result.riddle_id,
         esc(topic),
         user_html,
         esc(&result.correct_answer),
         result.reward_points,
         result.reward_coins,
-        result.player_solved
+        result.player_solved,
+        RIDDLE_SOLVE_COOLDOWN_SECS / 3600
     )
 }
 
@@ -293,6 +330,9 @@ pub async fn post_next_riddle(bot: &Bot, db: &Database, chat_id: i64) -> Option<
         if now - active.created_at < RIDDLE_ROTATE_SECS {
             return None;
         }
+    }
+    if solve_cooldown_remaining(now, db.get_grinch_solved_at(chat_id).await) > 0 {
+        return None;
     }
 
     let riddle_id = db
@@ -652,7 +692,8 @@ pub async fn run_scheduler(bot: Bot, db: Database, cfg: Config) {
                 .map(|a| now - a.created_at < RIDDLE_ROTATE_SECS)
                 .unwrap_or(false);
             let quiet_hours = !(9..=23).contains(&hour);
-            let due = last_post == 0 || (!quiet_hours && now - last_post >= RIDDLE_ROTATE_SECS);
+            let solved_at = db.get_grinch_solved_at(chat.id).await;
+            let due = is_riddle_due(now, last_post, solved_at, quiet_hours);
 
             if !active_is_fresh && due {
                 if let Some(riddle_id) = post_next_riddle(&bot, &db, chat.id).await {
@@ -717,6 +758,20 @@ mod tests {
     #[test]
     fn grinch_riddle_rotation_is_four_hours() {
         assert_eq!(RIDDLE_ROTATE_SECS, 4 * 60 * 60);
+    }
+
+    #[test]
+    fn solved_riddle_has_two_hour_cooldown_even_if_old_post_was_overdue() {
+        let solved_at = 10_000;
+        assert_eq!(solve_cooldown_remaining(solved_at, solved_at), 7_200);
+        assert_eq!(solve_cooldown_remaining(solved_at + 7_199, solved_at), 1);
+        assert_eq!(solve_cooldown_remaining(solved_at + 7_200, solved_at), 0);
+        assert!(!is_riddle_due(solved_at + 1, 0, solved_at, false));
+        assert!(!is_riddle_due(solved_at + 7_199, 0, solved_at, false));
+        assert!(is_riddle_due(solved_at + 7_200, 0, solved_at, false));
+        assert!(!is_riddle_due(solved_at + 7_200, 0, solved_at, true));
+        assert!(!is_riddle_due(100 + 14_399, 100, 0, false));
+        assert!(is_riddle_due(100 + 14_400, 100, 0, false));
     }
 
     #[test]

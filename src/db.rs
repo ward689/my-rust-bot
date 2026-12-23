@@ -664,6 +664,9 @@ pub struct AppData {
     pub grinch_announced: HashSet<i64>,
     #[serde(default)]
     pub grinch_last_post: HashMap<i64, i64>,
+    /// chat_id -> время последнего правильного ответа (для кулдауна новой загадки).
+    #[serde(default)]
+    pub grinch_solved_at: HashMap<i64, i64>,
     #[serde(default)]
     pub grinch_amnesty_2027_done: bool,
     #[serde(default)]
@@ -807,6 +810,7 @@ impl Default for AppData {
             grinch_solved: HashMap::new(),
             grinch_announced: HashSet::new(),
             grinch_last_post: HashMap::new(),
+            grinch_solved_at: HashMap::new(),
             grinch_amnesty_2027_done: false,
             advent_claimed: HashMap::new(),
             advent_grand_claimed: HashSet::new(),
@@ -4209,6 +4213,11 @@ impl Database {
         d.grinch_last_post.get(&chat_id).copied().unwrap_or(0)
     }
 
+    pub async fn get_grinch_solved_at(&self, chat_id: i64) -> i64 {
+        let d = self.data.read().await;
+        d.grinch_solved_at.get(&chat_id).copied().unwrap_or(0)
+    }
+
     pub async fn get_grinch_issued_count(&self, chat_id: i64) -> usize {
         let d = self.data.read().await;
         d.grinch_used.get(&chat_id).map(|v| v.len()).unwrap_or(0)
@@ -4265,6 +4274,7 @@ impl Database {
 
             let (reward_points, reward_coins) = crate::grinch::reward_for(riddle.level);
             d.grinch_active.remove(&chat_id);
+            d.grinch_solved_at.insert(chat_id, now);
 
             let player_solved = {
                 let entry = d.grinch_solved.entry(user_id).or_insert(0);

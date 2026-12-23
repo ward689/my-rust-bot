@@ -3100,6 +3100,19 @@ pub async fn handle_callback_query(
                 let _ = bot.answer_callback_query(q.id).text(alert).show_alert(true).await;
                 return Ok(());
             }
+            let solved_at = db.get_grinch_solved_at(cid).await;
+            let remaining = crate::grinch::solve_cooldown_remaining(now, solved_at);
+            if remaining > 0 {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text(format!(
+                        "⏳ Новая загадка появится через {}.",
+                        crate::grinch::format_cooldown_remaining(remaining)
+                    ))
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
             if let Some(active) = db.get_grinch_riddle(cid).await {
                 if now - active.created_at < crate::grinch::RIDDLE_ROTATE_SECS {
                     let _ = bot

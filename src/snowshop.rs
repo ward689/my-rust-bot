@@ -9,8 +9,8 @@ use rand::Rng;
 use std::sync::LazyLock;
 use teloxide::prelude::*;
 use teloxide::types::{
-    CallbackQuery, ChatId, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, MessageId,
-    ParseMode, UserId,
+    CallbackQuery, ChatId, ChatMemberKind, ChatPermissions, InlineKeyboardButton,
+    InlineKeyboardMarkup, MessageId, ParseMode, UserId,
 };
 use tokio::sync::Mutex;
 
@@ -441,7 +441,25 @@ pub async fn handle_callback(
 
     if data == "snowshop_unmute" {
         let mutes = db.get_active_mutes(chat_id.0).await;
-        let is_muted = mutes.iter().any(|(uid, _, _)| *uid == user_id);
+        let is_muted_in_db = mutes.iter().any(|(uid, _, _)| *uid == user_id);
+        // Внутренний список мутов живёт в памяти и теряется при рестарте,
+        // поэтому дополнительно спрашиваем Telegram о реальных правах.
+        let is_muted_in_telegram = match bot.get_chat_member(chat_id, UserId(user_id)).await {
+            Ok(member) => matches!(
+                member.kind,
+                ChatMemberKind::Restricted(ref restricted) if !restricted.can_send_messages
+            ),
+            Err(e) => {
+                log::warn!(
+                    "Snow shop: get_chat_member failed for {} in chat {}: {}",
+                    user_id,
+                    chat_id.0,
+                    e
+                );
+                false
+            }
+        };
+        let is_muted = is_muted_in_db || is_muted_in_telegram;
         if !is_muted {
             let _ = bot
                 .answer_callback_query(callback_id)

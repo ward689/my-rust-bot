@@ -6,6 +6,7 @@ use crate::db::Database;
 use crate::groq;
 use std::time::Duration;
 use teloxide::prelude::*;
+use crate::auto_delete::AutoDeleteSendExt;
 use teloxide::types::{ParseMode, ReplyParameters};
 
 const MAX_INPUT_CHARS: usize = 3500;
@@ -89,7 +90,7 @@ fn split_chunks(text: &str, max_chars: usize) -> Vec<String> {
 
 async fn send_usage(bot: &Bot, msg: &Message) {
     if let Ok(sent) = bot
-        .send_message(msg.chat.id, USAGE)
+        .send_message_auto(msg.chat.id, USAGE)
         .parse_mode(ParseMode::Html)
         .disable_notification(true)
         .await
@@ -138,7 +139,7 @@ pub async fn handle_command(
     }
     if source.chars().count() > MAX_INPUT_CHARS {
         let sent = bot
-            .send_message(
+            .send_message_auto(
                 msg.chat.id,
                 format!(
                     "❌ Сообщение слишком длинное для перевода (максимум {} символов).",
@@ -186,7 +187,7 @@ pub async fn handle_command(
                     )
                 };
                 let mut request = bot
-                    .send_message(msg.chat.id, text)
+                    .send_message_auto(msg.chat.id, text)
                     .parse_mode(ParseMode::Html)
                     .disable_notification(true);
                 if index == 0 {
@@ -200,7 +201,7 @@ pub async fn handle_command(
         }
         Ok(_) => {
             let _ = bot
-                .send_message(msg.chat.id, "❌ Переводчик вернул пустой ответ. Попробуй ещё раз.")
+                .send_message_auto(msg.chat.id, "❌ Переводчик вернул пустой ответ. Попробуй ещё раз.")
                 .disable_notification(true)
                 .await;
             let _ = bot.delete_message(msg.chat.id, msg.id).await;
@@ -208,7 +209,7 @@ pub async fn handle_command(
         Err(e) => {
             log::warn!("Translator failed: {}", e);
             let _ = bot
-                .send_message(msg.chat.id, "❌ Не удалось перевести сообщение. Попробуй чуть позже.")
+                .send_message_auto(msg.chat.id, "❌ Не удалось перевести сообщение. Попробуй чуть позже.")
                 .disable_notification(true)
                 .await;
             let _ = bot.delete_message(msg.chat.id, msg.id).await;

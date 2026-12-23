@@ -1,4 +1,5 @@
 mod advent;
+mod auto_delete;
 mod casino;
 mod child_safety;
 mod config;
@@ -17,6 +18,7 @@ mod translator;
 
 use config::Config;
 use db::Database;
+use auto_delete::AutoDeleteSendExt;
 use handlers::callback::handle_callback_query;
 use handlers::group::{handle_group_edited_message, handle_group_message};
 use handlers::private::handle_private_message;
@@ -111,6 +113,7 @@ async fn async_main() {
         }
     };
     log::info!("Bot @{} successfully connected!", me.username());
+    auto_delete::start_worker(bot.clone(), db.clone(), cfg.log_channel_id);
 
     // Короткое видимое меню: только основные команды. Остальное — в /help боту в ЛС.
     let bot_commands = vec![
@@ -210,7 +213,7 @@ async fn async_main() {
                     )],
                 ]);
                 let _ = bot_rules
-                    .send_message(teloxide::types::ChatId(cid), reminder_text)
+                    .send_message_auto(teloxide::types::ChatId(cid), reminder_text)
                     .parse_mode(teloxide::types::ParseMode::Html)
                     .reply_markup(rules_kb)
                     .disable_notification(true)
@@ -321,7 +324,7 @@ async fn async_main() {
                 for c in &chats {
                     if db_winter.claim_winter_finale(c.id).await {
                         let _ = bot_winter
-                            .send_message(teloxide::types::ChatId(c.id), finale_text.clone())
+                            .send_message_auto(teloxide::types::ChatId(c.id), finale_text.clone())
                             .parse_mode(teloxide::types::ParseMode::Html)
                             .await;
                     }
@@ -356,7 +359,7 @@ async fn async_main() {
                         ),
                     ]]);
                     let _ = bot_winter
-                        .send_message(teloxide::types::ChatId(c.id), text)
+                        .send_message_auto(teloxide::types::ChatId(c.id), text)
                         .parse_mode(teloxide::types::ParseMode::Html)
                         .reply_markup(kb)
                         .await;
@@ -370,7 +373,7 @@ async fn async_main() {
                         q
                     );
                     match bot_winter
-                        .send_message(teloxide::types::ChatId(c.id), text)
+                        .send_message_auto(teloxide::types::ChatId(c.id), text)
                         .parse_mode(teloxide::types::ParseMode::Html)
                         .await
                     {
@@ -509,5 +512,5 @@ pub async fn log_to_channel(bot: &Bot, msg: &str) {
     };
 
     let text = if msg.len() > 4000 { &msg[..4000] } else { msg };
-    let _ = bot.send_message(teloxide::types::ChatId(chat_id), text).await;
+    let _ = bot.send_message_auto(teloxide::types::ChatId(chat_id), text).await;
 }

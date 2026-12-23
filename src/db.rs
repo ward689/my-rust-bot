@@ -656,6 +656,10 @@ pub struct AppData {
     #[serde(default)]
     pub casino_crash_rounds: HashMap<i64, CrashRound>,
     #[serde(default)]
+    pub auto_delete_at: HashMap<String, i64>,
+    #[serde(default)]
+    pub auto_delete_protected: HashSet<String>,
+    #[serde(default)]
     pub global_banned_users: HashSet<u64>,
     #[serde(default)]
     pub false_positive_word_hits: HashMap<String, u32>,
@@ -826,6 +830,8 @@ impl Default for AppData {
             feedback_ideas: HashMap::new(),
             casino_currency: HashMap::new(),
             casino_crash_rounds: HashMap::new(),
+            auto_delete_at: HashMap::new(),
+            auto_delete_protected: HashSet::new(),
             global_banned_users: HashSet::new(),
             false_positive_word_hits: HashMap::new(),
             ai_auto_learn: true,
@@ -3719,6 +3725,103 @@ impl Database {
             self.save().await;
         }
         removed
+    }
+
+    /// Ставит сообщение Апекса в очередь на удаление. Уже защищённые и уже
+    /// запланированные сообщения не перезаписываются.
+    pub async fn schedule_auto_delete(&self, chat_id: i64, message_id: i32, delete_at: i64) {
+        let key = format!("{}:{}", chat_id, message_id);
+        let changed = {
+            let mut d = self.data.write().await;
+            if d.auto_delete_protected.contains(&key) || d.auto_delete_at.contains_key(&key) {
+                false
+            } else {
+                d.auto_delete_at.insert(key, delete_at);
+                true
+            }
+        };
+        if changed {
+            self.save().await;
+        }
+    }
+
+    pub async fn get_due_auto_deletes(&self, now: i64) -> Vec<(String, i64, i32)> {
+        let d = self.data.read().await;
+        let mut due: Vec<(String, i64, i32)> = d
+            .auto_delete_at
+            .iter()
+            .filter(|(_, &delete_at)| delete_at <= now)
+            .filter_map(|(key, _)| {
+                let (chat, message) = key.split_once(':')?;
+                Some((key.clone(), chat.parse::<i64>().ok()?, message.parse::<i32>().ok()?))
+            })
+            .collect();
+        due.sort_by_key(|(_, chat, message)| (*chat, *message));
+        due
+    }
+
+    pub async fn postpone_auto_delete(&self, key: &str, new_at: i64) -> bool {
+        let changed = {
+            let mut d = self.data.write().await;
+            if let Some(time) = d.auto_delete_at.get_mut(key) {
+                *time = new_at;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.save().await;
+        }
+        changed
+    }
+
+    pub async fn remove_auto_delete(&self, key: &str) -> bool {
+        let removed = {
+            let mut d = self.data.write().await;
+            d.auto_delete_at.remove(key).is_some()
+        };
+        if removed {
+            self.save().await;
+        }
+        removed
+    }
+
+    /// Закреплённое сообщение никогда не удаляется автоудалятором.
+    pub async fn protect_auto_delete_message(&self, chat_id: i64, message_id: i32) -> bool {
+        let key = format!("{}:{}", chat_id, message_id);
+        let changed = {
+            let mut d = self.data.write().await;
+            let added = d.auto_delete_protected.insert(key.clone());
+            let removed = d.auto_delete_at.remove(&key).is_some();
+            added || removed
+        };
+        if changed {
+            self.save().await;
+        }
+        changed
+    }
+
+    pub async fn is_auto_delete_protected(&self, chat_id: i64, message_id: i32) -> bool {
+        let d = self.data.read().await;
+        d.auto_delete_protected
+            .contains(&format!("{}:{}", chat_id, message_id))
+    }
+
+    /// Активные вопросы Гринча и Деда Мороза не удаляем до ответа/замены.
+    pub async fn is_active_riddle_message(&self, chat_id: i64, message_id: i32) -> bool {
+        let d = self.data.read().await;
+        let grinch = d
+            .grinch_active
+            .get(&chat_id)
+            .map(|r| r.message_id == message_id)
+            .unwrap_or(false);
+        let santa = d
+            .active_santa_riddles
+            .get(&chat_id)
+            .map(|r| r.message_id == message_id)
+            .unwrap_or(false);
+        grinch || santa
     }
 
     pub async fn toggle_chat_double_judge(&self, chat_id: i64) -> bool {

@@ -12,6 +12,7 @@ use serde::Deserialize;
 use std::sync::LazyLock;
 use std::time::Duration;
 use teloxide::prelude::*;
+use crate::auto_delete::AutoDeleteSendExt;
 use teloxide::types::{
     ChatId, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, ParseMode, UserId,
 };
@@ -348,7 +349,7 @@ pub async fn post_next_riddle(bot: &Bot, db: &Database, chat_id: i64) -> Option<
     )]]);
 
     match bot
-        .send_message(ChatId(chat_id), render_riddle_message(riddle, points, coins))
+        .send_message_auto(ChatId(chat_id), render_riddle_message(riddle, points, coins))
         .parse_mode(ParseMode::Html)
         .reply_markup(keyboard)
         .disable_notification(true)
@@ -516,7 +517,7 @@ pub async fn send_panel(
         None
     };
     let keyboard = build_panel_keyboard(chat_id, active_id, running);
-    bot.send_message(ChatId(chat_id), text)
+    bot.send_message_auto(ChatId(chat_id), text)
         .parse_mode(ParseMode::Html)
         .reply_markup(keyboard)
         .await
@@ -531,7 +532,7 @@ async fn send_announcement(bot: &Bot, db: &Database, chat_id: i64) -> bool {
         ),
     ]]);
     match bot
-        .send_message(ChatId(chat_id), render_announcement())
+        .send_message_auto(ChatId(chat_id), render_announcement())
         .parse_mode(ParseMode::Html)
         .reply_markup(keyboard)
         .await
@@ -603,7 +604,7 @@ async fn run_amnesty(bot: &Bot, db: &Database, cfg: &Config) {
 
     for chat in &chats {
         if let Err(e) = bot
-            .send_message(ChatId(chat.id), text.clone())
+            .send_message_auto(ChatId(chat.id), text.clone())
             .parse_mode(ParseMode::Html)
             .await
         {

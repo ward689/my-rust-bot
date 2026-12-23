@@ -6,6 +6,7 @@ use crate::config::{Config, COIN_GRANT_OWNER_ID};
 use crate::db::{Database, FeedbackIdea, PendingAction};
 use chrono::{DateTime, Local, Utc};
 use teloxide::prelude::*;
+use crate::auto_delete::AutoDeleteSendExt;
 use teloxide::types::{
     CallbackQuery, ChatId, InlineKeyboardButton, InlineKeyboardMarkup, Message, ParseMode,
 };
@@ -40,7 +41,7 @@ async fn send_category_picker(bot: &Bot, user_id: u64) -> ResponseResult<()> {
             InlineKeyboardButton::callback("💬 Другое", "idea_cat_other".to_string()),
         ],
     ]);
-    bot.send_message(
+    bot.send_message_auto(
         ChatId(user_id as i64),
         "💡 <b>Apex Idea Box</b>\n\nВыбери тип обращения. Сообщение увидит только владелец Apex.",
     )
@@ -78,7 +79,7 @@ async fn send_idea_card(bot: &Bot, idea: &FeedbackIdea) -> bool {
         "✍️ Ответить автору",
         format!("idea_reply_{}", idea.id),
     )]]);
-    bot.send_message(ChatId(COIN_GRANT_OWNER_ID as i64), text)
+    bot.send_message_auto(ChatId(COIN_GRANT_OWNER_ID as i64), text)
         .parse_mode(ParseMode::Html)
         .reply_markup(kb)
         .await
@@ -102,7 +103,7 @@ async fn submit_idea(
     let user_id = user.id.0;
     if text.chars().count() > MAX_IDEA_CHARS {
         let _ = bot
-            .send_message(
+            .send_message_auto(
                 msg.chat.id,
                 format!(
                     "❌ Слишком длинное обращение (максимум {} символов).",
@@ -115,7 +116,7 @@ async fn submit_idea(
     }
     if text.chars().count() < 3 {
         let _ = bot
-            .send_message(msg.chat.id, "❌ Опиши чуть подробнее — минимум 3 символа.")
+            .send_message_auto(msg.chat.id, "❌ Опиши чуть подробнее — минимум 3 символа.")
             .await;
         return Ok(());
     }
@@ -147,7 +148,7 @@ async fn submit_idea(
          Владелец увидит его, когда откроет личку с ботом."
     };
     let _ = bot
-        .send_message(msg.chat.id, confirmation)
+        .send_message_auto(msg.chat.id, confirmation)
         .parse_mode(ParseMode::Html)
         .await;
     Ok(())
@@ -166,13 +167,13 @@ pub async fn finish_submission(
     let text = msg.text().unwrap_or("").trim();
     if is_cancel(text) {
         let _ = bot
-            .send_message(msg.chat.id, "❌ Отправка обращения отменена.")
+            .send_message_auto(msg.chat.id, "❌ Отправка обращения отменена.")
             .await;
         return Ok(());
     }
     if text.is_empty() {
         let _ = bot
-            .send_message(msg.chat.id, "Напиши обращение текстом. Для отмены — «отмена».")
+            .send_message_auto(msg.chat.id, "Напиши обращение текстом. Для отмены — «отмена».")
             .await;
         db.set_pending_action(
             user.id.0,
@@ -185,7 +186,7 @@ pub async fn finish_submission(
     }
     if text.chars().count() > MAX_IDEA_CHARS || text.chars().count() < 3 {
         let _ = bot
-            .send_message(
+            .send_message_auto(
                 msg.chat.id,
                 format!(
                     "❌ Длина обращения должна быть от 3 до {} символов. Попробуй ещё раз.",
@@ -217,17 +218,17 @@ pub async fn finish_reply(
         return Ok(());
     };
     if user.id.0 != COIN_GRANT_OWNER_ID {
-        let _ = bot.send_message(msg.chat.id, "⛔ Это действие только для владельца бота.").await;
+        let _ = bot.send_message_auto(msg.chat.id, "⛔ Это действие только для владельца бота.").await;
         return Ok(());
     }
     let text = msg.text().unwrap_or("").trim();
     if is_cancel(text) {
-        let _ = bot.send_message(msg.chat.id, "❌ Ответ отменён.").await;
+        let _ = bot.send_message_auto(msg.chat.id, "❌ Ответ отменён.").await;
         return Ok(());
     }
     if text.is_empty() || text.chars().count() > MAX_IDEA_CHARS {
         let _ = bot
-            .send_message(
+            .send_message_auto(
                 msg.chat.id,
                 format!(
                     "❌ Ответ должен быть от 1 до {} символов. Попробуй ещё раз.",
@@ -246,7 +247,7 @@ pub async fn finish_reply(
     }
     let Some(idea) = db.get_feedback_idea(idea_id).await else {
         let _ = bot
-            .send_message(msg.chat.id, "⚠️ Обращение не найдено — возможно, оно уже потеряно.")
+            .send_message_auto(msg.chat.id, "⚠️ Обращение не найдено — возможно, оно уже потеряно.")
             .await;
         return Ok(());
     };
@@ -260,21 +261,21 @@ pub async fn finish_reply(
         crate::handlers::group::html_escape(text)
     );
     match bot
-        .send_message(ChatId(idea.user_id as i64), reply_text)
+        .send_message_auto(ChatId(idea.user_id as i64), reply_text)
         .parse_mode(ParseMode::Html)
         .await
     {
         Ok(_) => {
             db.set_feedback_idea_reply(idea_id, text).await;
             let _ = bot
-                .send_message(msg.chat.id, "✅ Ответ отправлен автору в ЛС.")
+                .send_message_auto(msg.chat.id, "✅ Ответ отправлен автору в ЛС.")
                 .parse_mode(ParseMode::Html)
                 .await;
         }
         Err(e) => {
             log::warn!("Idea reply delivery failed to {}: {}", idea.user_id, e);
             let _ = bot
-                .send_message(
+                .send_message_auto(
                     msg.chat.id,
                     "❌ Не удалось доставить ответ — возможно, пользователь заблокировал бота.",
                 )
@@ -300,7 +301,7 @@ pub async fn send_group_redirect(bot: &Bot, msg: &Message) -> ResponseResult<()>
         }
     }
     let mut req = bot
-        .send_message(
+        .send_message_auto(
             msg.chat.id,
             "💡 <b>Apex Idea Box</b>\n\
              Напиши боту в ЛС: <code>/idea</code> — выбери тип и опиши.\n\
@@ -359,7 +360,7 @@ pub async fn handle_private_command(
                 },
             )
             .await;
-            bot.send_message(
+            bot.send_message_auto(
                 msg.chat.id,
                 "🐞 Опиши баг одним сообщением. Для отмены — «отмена».",
             )
@@ -373,11 +374,11 @@ pub async fn handle_private_command(
     if matches!(base, "/ideas" | "/идеи") && user.id.0 == COIN_GRANT_OWNER_ID {
         let ideas = db.get_feedback_ideas(20).await;
         if ideas.is_empty() {
-            bot.send_message(msg.chat.id, "💡 Идей пока нет.").await?;
+            bot.send_message_auto(msg.chat.id, "💡 Идей пока нет.").await?;
             return Ok(true);
         }
         let unreplied = ideas.iter().filter(|i| i.reply.is_none()).count();
-        bot.send_message(
+        bot.send_message_auto(
             msg.chat.id,
             format!(
                 "💡 <b>Идеи и обращения</b>\nВсего показано: {} · без ответа: {}",
@@ -426,7 +427,7 @@ pub async fn handle_callback(
         )
         .await;
         let _ = bot
-            .send_message(
+            .send_message_auto(
                 ChatId(user_id as i64),
                 format!("<b>{}</b>\n\n{}\n<i>Для отмены напиши «отмена».</i>", category, prompt),
             )
@@ -462,7 +463,7 @@ pub async fn handle_callback(
         .await;
         let excerpt: String = idea.text.chars().take(500).collect();
         let _ = bot
-            .send_message(
+            .send_message_auto(
                 ChatId(user_id as i64),
                 format!(
                     "✍️ <b>Ответ на обращение</b>\n\n\

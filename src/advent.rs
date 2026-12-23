@@ -6,6 +6,7 @@ use crate::snowshop::ADVENT_TITLE_KEY;
 use chrono::{Datelike, FixedOffset, TimeZone, Utc};
 use std::sync::LazyLock;
 use teloxide::prelude::*;
+use crate::auto_delete::AutoDeleteSendExt;
 use teloxide::types::{
     CallbackQuery, ChatId, InlineKeyboardButton, InlineKeyboardMarkup, ParseMode,
 };
@@ -188,7 +189,7 @@ pub async fn send_panel(
     user_id: u64,
 ) -> Option<teloxide::types::Message> {
     let (text, keyboard) = render_panel(db, user_id).await;
-    bot.send_message(ChatId(chat_id), text)
+    bot.send_message_auto(ChatId(chat_id), text)
         .parse_mode(ParseMode::Html)
         .reply_markup(keyboard)
         .disable_notification(true)

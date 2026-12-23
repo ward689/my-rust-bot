@@ -30,6 +30,7 @@ use rand::Rng;
 use std::time::Duration;
 use chrono::{DateTime, Utc};
 use teloxide::prelude::*;
+use crate::auto_delete::AutoDeleteSendExt;
 use teloxide::types::{CallbackQuery, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, ParseMode, UserId};
 
 fn extract_logged_quote(html: &str) -> Option<String> {
@@ -226,7 +227,7 @@ async fn start_admin_economy_flow(
         title, question
     );
     let _ = bot
-        .send_message(teloxide::types::ChatId(user_id as i64), prompt)
+        .send_message_auto(teloxide::types::ChatId(user_id as i64), prompt)
         .parse_mode(ParseMode::Html)
         .await;
 }
@@ -420,7 +421,7 @@ pub async fn handle_callback_query(
                                                 format!("ai_autowl_add_{}_{}", cid, word),
                                             ),
                                         ]]);
-                                        let _ = bot.send_message(
+                                        let _ = bot.send_message_auto(
                                             teloxide::types::ChatId(user_id as i64),
                                             format!(
                                                 "🧬 <b>[САМООБУЧЕНИЕ ИИ]</b>\n\nСлово <code>{}</code> уже <b>{}</b> раз(а) попадало в ложные срабатывания.\nДобавить его в <b>Слова-исключения</b> этого чата?",
@@ -591,7 +592,7 @@ pub async fn handle_callback_query(
             let is_auth = db.is_pm_authenticated(user_id).await;
             if !is_auth {
                 db.set_pending_action(user_id, PendingAction::WaitingForGodPassword { target_chat_id: cid }).await;
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     teloxide::types::ChatId(user_id as i64),
                     "🔐 <b>[ВХОД В APEX GOD MODE]</b>\n\nВведите секретный мастер-пароль Создателя:\n<i>(Сообщение с паролем будет мгновенно удалено)</i>",
                 ).parse_mode(ParseMode::Html).await;
@@ -840,7 +841,7 @@ pub async fn handle_callback_query(
                 db.remove_active_mute(cid, *uid).await;
             }
 
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(cid),
                 "🕊️ <b>[ВСЕОБЩАЯ АМНИСТИЯ СОЗДАТЕЛЯ]</b>\nВсе ограничения и штрафбат полностью аннулированы!",
             ).parse_mode(ParseMode::Html).disable_notification(true).await;
@@ -890,7 +891,7 @@ pub async fn handle_callback_query(
             }
 
             db.set_pending_action(user_id, PendingAction::WaitingForGodVoice { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "📢 <b>[ГОЛОС СВЫШЕ]</b>\n\nОтправьте текст обращения Создателя в ответ на это сообщение.\nБот опубликует его в чате от своего лица и автоматически закрепит!",
             ).parse_mode(ParseMode::Html).await;
@@ -925,7 +926,7 @@ pub async fn handle_callback_query(
             }
 
             db.set_pending_action(user_id, PendingAction::WaitingForShieldAdd { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "🛡️ <b>[ДОБАВЛЕНИЕ В ЩИТ СОЗДАТЕЛЯ]</b>\n\nОтправьте в ответ <code>@username</code> или числовой ID пользователя.\nОн получит абсолютный иммунитет от всех фильтров, мутов и ограничений.",
             ).parse_mode(ParseMode::Html).await;
@@ -943,7 +944,7 @@ pub async fn handle_callback_query(
             }
 
             db.set_pending_action(user_id, PendingAction::WaitingForShieldDel { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "🛡️ <b>[УДАЛЕНИЕ ИЗ ЩИТА СОЗДАТЕЛЯ]</b>\n\nОтправьте в ответ <code>@username</code> или числовой ID пользователя для снятия иммунитета.",
             ).parse_mode(ParseMode::Html).await;
@@ -962,13 +963,13 @@ pub async fn handle_callback_query(
 
             let active = db.toggle_admin_quarantine(cid).await;
             if active {
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     teloxide::types::ChatId(cid),
                     "🤐 <b>[РЕЖИМ ТИШИНЫ ДЛЯ МОДЕРАЦИИ]</b>\nВключен карантин администраторов. Обсуждения перенесены в ЛС.",
                 ).parse_mode(ParseMode::Html).disable_notification(true).await;
                 let _ = bot.answer_callback_query(q.id).text("🤐 Карантин админов включен!").show_alert(true).await;
             } else {
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     teloxide::types::ChatId(cid),
                     "🟢 <b>[КАРАНТИН СНЯТ]</b>\nАдминистрация может писать в чат.",
                 ).parse_mode(ParseMode::Html).disable_notification(true).await;
@@ -1051,7 +1052,7 @@ pub async fn handle_callback_query(
             let restored = db.restore_chat_snapshot(cid).await;
             if restored.is_some() {
                 let _ = bot.answer_callback_query(q.id).text("🔄 Настройки чата успешно восстановлены из слепка!").show_alert(true).await;
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     teloxide::types::ChatId(cid),
                     "💾 <b>[ОТКАТ НАСТРОЕК ЧАТА]</b>\nКонфигурация параметров безопасности успешно восстановлена из слепка Создателя.",
                 ).parse_mode(ParseMode::Html).disable_notification(true).await;
@@ -1171,7 +1172,7 @@ pub async fn handle_callback_query(
                 )
             ]]);
 
-            let _ = bot.send_message(teloxide::types::ChatId(cid), drop_text)
+            let _ = bot.send_message_auto(teloxide::types::ChatId(cid), drop_text)
                 .parse_mode(ParseMode::Html)
                 .reply_markup(drop_kb)
                 .disable_notification(true)
@@ -1661,7 +1662,7 @@ pub async fn handle_callback_query(
                 db.set_clown_mode(target_uid, 600).await;
                 let (_, fnm) = db.get_user_display_info(target_uid).await;
                 let buyer_name = q.from.first_name.clone();
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     teloxide::types::ChatId(cid),
                     format!("🤡 <b>ШОПИНГ-ПРИКОЛ!</b>\n<b>{}</b> купил(а) клоун-метку на <b>{}</b> на 10 минут!", crate::handlers::group::html_escape(&buyer_name), crate::handlers::group::html_escape(&fnm)),
                 ).parse_mode(ParseMode::Html).await;
@@ -1686,7 +1687,7 @@ pub async fn handle_callback_query(
             let idx = rand::thread_rng().gen_range(0..candidates.len());
             let (target_uid, _, fnm) = &candidates[idx];
             db.freeze_snow_user(cid, *target_uid, 180).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(cid),
                 format!("❄️ <b>СНЕЖНАЯ БУРЯ!</b>\n<b>{}</b> заморозил(а) <b>{}</b> на 3 минуты через магазин!", crate::handlers::group::html_escape(&q.from.first_name), crate::handlers::group::html_escape(fnm)),
             ).parse_mode(ParseMode::Html).await;
@@ -1730,7 +1731,7 @@ pub async fn handle_callback_query(
                 let _ = bot.answer_callback_query(q.id).text("❌ Недостаточно коинов! (Нужно 150 🪙)").show_alert(true).await;
                 return Ok(());
             }
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(cid),
                 format!("🎧 <b>VIP-ТРЕК ВНЕ ОЧЕРЕДИ!</b>\n<b>{}</b> купил(а) проходку DJ — следующий его /play трек идёт без очереди!", crate::handlers::group::html_escape(&q.from.first_name)),
             ).parse_mode(ParseMode::Html).await;
@@ -1822,7 +1823,7 @@ pub async fn handle_callback_query(
                             let pay_kb = InlineKeyboardMarkup::new(vec![vec![
                                 InlineKeyboardButton::url("⭐️ Оплатить 50 XTR (Звёзд)", target_url),
                             ]]);
-                            let _ = bot.send_message(chat_id, "👑 Нажмите кнопку ниже для оплаты <b>50 ⭐️</b> через Telegram Stars. Статус <b>«Неприкасаемый» на 7 дней</b> активируется моментально:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
+                            let _ = bot.send_message_auto(chat_id, "👑 Нажмите кнопку ниже для оплаты <b>50 ⭐️</b> через Telegram Stars. Статус <b>«Неприкасаемый» на 7 дней</b> активируется моментально:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
                             let _ = bot.answer_callback_query(q.id).await;
                             return Ok(());
                         }
@@ -1854,7 +1855,7 @@ pub async fn handle_callback_query(
                             let pay_kb = InlineKeyboardMarkup::new(vec![vec![
                                 InlineKeyboardButton::url("⭐️ Оплатить 150 XTR (Звёзд)", target_url),
                             ]]);
-                            let _ = bot.send_message(chat_id, "👑 Нажмите кнопку ниже для оплаты <b>150 ⭐️</b> через Telegram Stars. Статус <b>«Неприкасаемый» на 30 дней</b> активируется моментально:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
+                            let _ = bot.send_message_auto(chat_id, "👑 Нажмите кнопку ниже для оплаты <b>150 ⭐️</b> через Telegram Stars. Статус <b>«Неприкасаемый» на 30 дней</b> активируется моментально:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
                             let _ = bot.answer_callback_query(q.id).await;
                             return Ok(());
                         }
@@ -1886,7 +1887,7 @@ pub async fn handle_callback_query(
                             let pay_kb = InlineKeyboardMarkup::new(vec![vec![
                                 InlineKeyboardButton::url("⭐️ Оплатить 250 XTR (Звёзд)", target_url),
                             ]]);
-                            let _ = bot.send_message(chat_id, "👑🌟 Нажмите кнопку ниже для оплаты <b>250 ⭐️</b> через Telegram Stars. <b>Вечный статус «Неприкасаемый»</b> активируется навсегда:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
+                            let _ = bot.send_message_auto(chat_id, "👑🌟 Нажмите кнопку ниже для оплаты <b>250 ⭐️</b> через Telegram Stars. <b>Вечный статус «Неприкасаемый»</b> активируется навсегда:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
                             let _ = bot.answer_callback_query(q.id).await;
                             return Ok(());
                         }
@@ -1918,7 +1919,7 @@ pub async fn handle_callback_query(
                             let pay_kb = InlineKeyboardMarkup::new(vec![vec![
                                 InlineKeyboardButton::url("⭐️ Оплатить 2 XTR (Звезды)", target_url),
                             ]]);
-                            let _ = bot.send_message(chat_id, "🔗 Нажмите кнопку ниже для оплаты <b>2 ⭐️</b> через Telegram Stars. Одноразовая инвайт-ссылка будет выдана мгновенно после оплаты:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
+                            let _ = bot.send_message_auto(chat_id, "🔗 Нажмите кнопку ниже для оплаты <b>2 ⭐️</b> через Telegram Stars. Одноразовая инвайт-ссылка будет выдана мгновенно после оплаты:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
                             let _ = bot.answer_callback_query(q.id).await;
                             return Ok(());
                         }
@@ -1950,7 +1951,7 @@ pub async fn handle_callback_query(
                             let pay_kb = InlineKeyboardMarkup::new(vec![vec![
                                 InlineKeyboardButton::url("⭐️ Оплатить 5 XTR (Звезды)", target_url),
                             ]]);
-                            let _ = bot.send_message(chat_id, "🔊 Нажмите кнопку ниже для оплаты <b>5 ⭐️</b> за размут. Ограничение будет снято мгновенно после оплаты:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
+                            let _ = bot.send_message_auto(chat_id, "🔊 Нажмите кнопку ниже для оплаты <b>5 ⭐️</b> за размут. Ограничение будет снято мгновенно после оплаты:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
                             let _ = bot.answer_callback_query(q.id).await;
                             return Ok(());
                         }
@@ -1982,7 +1983,7 @@ pub async fn handle_callback_query(
                             let pay_kb = InlineKeyboardMarkup::new(vec![vec![
                                 InlineKeyboardButton::url("⭐️ Оплатить 10 XTR (Звезды)", target_url),
                             ]]);
-                            let _ = bot.send_message(chat_id, "🕊️ Нажмите кнопку ниже для оплаты <b>10 ⭐️</b> за разбан:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
+                            let _ = bot.send_message_auto(chat_id, "🕊️ Нажмите кнопку ниже для оплаты <b>10 ⭐️</b> за разбан:").parse_mode(ParseMode::Html).reply_markup(pay_kb).await;
                             let _ = bot.answer_callback_query(q.id).await;
                             return Ok(());
                         }
@@ -2064,7 +2065,7 @@ pub async fn handle_callback_query(
                     Отправьте в этот чат <b>@username</b> или <b>ID</b> пользователя, которому хотите присвоить данную роль:",
                     role_name
                 );
-                let _ = bot.send_message(chat_id, prompt).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(chat_id, prompt).parse_mode(ParseMode::Html).await;
                 let _ = bot.answer_callback_query(q.id).await;
                 return Ok(());
             }
@@ -2410,7 +2411,7 @@ pub async fn handle_callback_query(
                 return Ok(());
             }
             db.set_pending_action(user_id, PendingAction::WaitingForGlobalBanTarget { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "🚫 <b>[ГЛОБАЛ-БАН ПО ВСЕЙ СЕТКЕ]</b>\n\nОтправьте <code>@username</code> или числовой <code>user_id</code> нарушителя.\nОн будет мгновенно забанен во всех управляемых чатах!",
             ).parse_mode(ParseMode::Html).await;
@@ -2642,7 +2643,7 @@ pub async fn handle_callback_query(
             let prompt = "🔐 <b>[СМЕНА МАСТЕР-ПАРОЛЯ]</b>\n\n\
                 Введите новый мастер-пароль прямо в этот чат (не менее 4 символов).\n\
                 <i>Ваше сообщение будет мгновенно удалено ботом для конфиденциальности.</i>";
-            let _ = bot.send_message(chat_id, prompt).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(chat_id, prompt).parse_mode(ParseMode::Html).await;
             let _ = bot.answer_callback_query(q.id).await;
             return Ok(());
         }
@@ -2673,7 +2674,7 @@ pub async fn handle_callback_query(
                 return Ok(());
             }
             db.set_pending_action(user_id, PendingAction::WaitingForAdWhitelistAdd { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "📢 <b>[ДОБАВЛЕНИЕ В БЕЛЫЙ СПИСОК РЕКЛАМЫ]</b>\n\n\
                 Отправьте в ответ <code>@username</code> или числовой <code>Telegram ID</code> пользователя, которому разрешено публиковать рекламу и ссылки в чате:\n\n\
@@ -2785,7 +2786,7 @@ pub async fn handle_callback_query(
                 return Ok(());
             }
             db.set_pending_action(user_id, PendingAction::WaitingForWhitelistChannelAdd { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "📢 <b>[ДОБАВЛЕНИЕ В БЕЛЫЙ СПИСОК КАНАЛОВ И ЧАТОВ]</b>\n\n\
                 Отправьте в ответ числовой ID (например: <code>-1002527332271</code>), <code>@username</code> или название канала (например: <code>анон центр</code>):\n\n\
@@ -2805,7 +2806,7 @@ pub async fn handle_callback_query(
                 return Ok(());
             }
             db.set_pending_action(user_id, PendingAction::WaitingForWhitelistChannelDel { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "📢 <b>[УДАЛЕНИЕ ИЗ БЕЛОГО СПИСКА]</b>\n\n\
                 Отправьте ID, @username или название канала/чата для удаления из списка разрешенных:",
@@ -2832,7 +2833,7 @@ pub async fn handle_callback_query(
 
             db.set_pending_action(user_id, PendingAction::WaitingForPassword { target_chat_id: target_cid }).await;
 
-            let pm_res = bot.send_message(
+            let pm_res = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "🔐 <b>Вход в панель администратора:</b>\n\nОтправьте в ответ мастер-пароль для открытия панели настроек:",
             ).parse_mode(ParseMode::Html).await;
@@ -2849,7 +2850,7 @@ pub async fn handle_callback_query(
     if data == "pm_prompt_password" {
         db.set_pending_action(user_id, PendingAction::WaitingForPassword { target_chat_id: -1003018474298 }).await;
         let _ = bot.answer_callback_query(q.id).await;
-        let _ = bot.send_message(
+        let _ = bot.send_message_auto(
             teloxide::types::ChatId(user_id as i64),
             "🔐 <b>Авторизация в скрытом пульте управления:</b>\n\nОтправьте мастер-пароль в чат (сообщение будет удалено сразу после ввода для безопасности):",
         ).parse_mode(ParseMode::Html).await;
@@ -2861,7 +2862,7 @@ pub async fn handle_callback_query(
         let default_chat = cfg.default_chat_id.unwrap_or(0);
         let kb = crate::handlers::group::build_help_keyboard(default_chat, "main");
         let _ = bot
-            .send_message(teloxide::types::ChatId(user_id as i64), help_text)
+            .send_message_auto(teloxide::types::ChatId(user_id as i64), help_text)
             .parse_mode(ParseMode::Html)
             .reply_markup(kb)
             .await;
@@ -3042,7 +3043,7 @@ pub async fn handle_callback_query(
                     crate::handlers::group::html_escape(&user_name),
                     crate::handlers::group::html_escape(&pred)
                 );
-                if let Ok(sent) = bot.send_message(chat_id, reply).parse_mode(ParseMode::Html).await {
+                if let Ok(sent) = bot.send_message_auto(chat_id, reply).parse_mode(ParseMode::Html).await {
                     let bot_del = bot.clone();
                     let mid = sent.id;
                     tokio::spawn(async move {
@@ -3136,7 +3137,7 @@ pub async fn handle_callback_query(
                 .await;
             if crate::grinch::post_next_riddle(&bot, &db, cid).await.is_none() {
                 let _ = bot
-                    .send_message(ChatId(cid), "❄️ Не получилось достать загадку. Попробуйте ещё раз чуть позже.")
+                    .send_message_auto(ChatId(cid), "❄️ Не получилось достать загадку. Попробуйте ещё раз чуть позже.")
                     .await;
             }
             return Ok(());
@@ -3151,7 +3152,7 @@ pub async fn handle_callback_query(
         let kb = InlineKeyboardMarkup::new(vec![vec![
             InlineKeyboardButton::callback("❌ Закрыть", "close_panel".to_string()),
         ]]);
-        if let Ok(sent) = bot.send_message(chat_id, text).parse_mode(ParseMode::Html).reply_markup(kb).await {
+        if let Ok(sent) = bot.send_message_auto(chat_id, text).parse_mode(ParseMode::Html).reply_markup(kb).await {
             let bot_del = bot.clone();
             let mid = sent.id;
             tokio::spawn(async move {
@@ -3557,7 +3558,7 @@ pub async fn handle_callback_query(
                             InlineKeyboardButton::callback("❌ Закрыть", "close_panel".to_string()),
                         ],
                     ]);
-                    if let Ok(sent) = bot.send_message(chat_id, text).parse_mode(ParseMode::Html).reply_markup(kb).await {
+                    if let Ok(sent) = bot.send_message_auto(chat_id, text).parse_mode(ParseMode::Html).reply_markup(kb).await {
                         let bot_del = bot.clone();
                         let mid = sent.id;
                         tokio::spawn(async move {
@@ -3695,7 +3696,7 @@ pub async fn handle_callback_query(
             let is_auth = db.is_admin_authenticated(cid, user_id).await;
             if !is_auth {
                 db.set_pending_action(user_id, PendingAction::WaitingForPassword { target_chat_id: cid }).await;
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     teloxide::types::ChatId(user_id as i64),
                     "🔐 <b>Вход в панель администратора:</b>\n\nОтправьте в ответ мастер-пароль для открытия настроек чата:",
                 ).parse_mode(ParseMode::Html).await;
@@ -3884,7 +3885,7 @@ pub async fn handle_callback_query(
                 Отправьте <b>@username</b> получателя или его <b>числовой Telegram ID</b>.\n\
                 <i>Для отмены напишите «отмена».</i>";
             let _ = bot
-                .send_message(teloxide::types::ChatId(user_id as i64), prompt)
+                .send_message_auto(teloxide::types::ChatId(user_id as i64), prompt)
                 .parse_mode(ParseMode::Html)
                 .await;
             let _ = bot
@@ -4241,7 +4242,7 @@ pub async fn handle_callback_query(
                 return Ok(());
             }
             db.set_pending_action(user_id, PendingAction::WaitingForClownTarget { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "🤡 <b>Активация режима «Клоун»:</b>\n\nОтправьте в ответ @username или числовой ID пользователя, которого хотите перевести в клоун-мод.",
             ).parse_mode(ParseMode::Html).await;
@@ -4257,7 +4258,7 @@ pub async fn handle_callback_query(
                 return Ok(());
             }
             db.set_pending_action(user_id, PendingAction::WaitingForPoliteTarget { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "👑 <b>Активация режима «Дворянин»:</b>\n\nОтправьте в ответ @username или числовой ID пользователя, чьи сообщения будут переводиться в изысканный дворянский стиль.",
             ).parse_mode(ParseMode::Html).await;
@@ -4273,7 +4274,7 @@ pub async fn handle_callback_query(
                 return Ok(());
             }
             db.set_pending_action(user_id, PendingAction::WaitingForCaptchaTarget { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "🧩 <b>[РУЧНАЯ КАПЧА: ЗАПРОС ПРОВЕРКИ]</b>\n\nОтправьте <b>@username</b> или числовой ID участника, которого хотите немедленно отправить на проверку капчей (60 сек).",
             ).parse_mode(ParseMode::Html).await;
@@ -4464,7 +4465,7 @@ pub async fn handle_callback_query(
                 &format!("Администратор ID {}", user_id), "Все участники",
                 "До разморозки", "Заморозка через панель администратора", false
             ).await;
-            let _ = bot.send_message(teloxide::types::ChatId(cid), "❄️ <b>Чат временно заморожен администратором!</b>").parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(teloxide::types::ChatId(cid), "❄️ <b>Чат временно заморожен администратором!</b>").parse_mode(ParseMode::Html).await;
             refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
             let _ = bot.answer_callback_query(q.id).text("❄️ Чат успешно заморожен!").show_alert(true).await;
             return Ok(());
@@ -4488,7 +4489,7 @@ pub async fn handle_callback_query(
                 &format!("Администратор ID {}", user_id), "Все участники",
                 "—", "Разморозка через панель администратора", false
             ).await;
-            let _ = bot.send_message(teloxide::types::ChatId(cid), "🔥 <b>Чат разморожен! Общение восстановлено.</b>").parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(teloxide::types::ChatId(cid), "🔥 <b>Чат разморожен! Общение восстановлено.</b>").parse_mode(ParseMode::Html).await;
             let _ = bot.answer_callback_query(q.id).text("🔥 Чат разморожен!").show_alert(true).await;
             return Ok(());
         }
@@ -4520,7 +4521,7 @@ pub async fn handle_callback_query(
             let chats = db.get_all_chats().await;
             let sel: std::collections::HashSet<i64> = db.get_announce_selection(user_id).await.into_iter().collect();
             let (picker_text, picker_kb) = render_announce_target_picker(false, cid, &chats, &sel);
-            let _ = bot.send_message(teloxide::types::ChatId(user_id as i64), picker_text)
+            let _ = bot.send_message_auto(teloxide::types::ChatId(user_id as i64), picker_text)
                 .parse_mode(ParseMode::Html)
                 .reply_markup(picker_kb)
                 .await;
@@ -4539,7 +4540,7 @@ pub async fn handle_callback_query(
             let chats = db.get_all_chats().await;
             let sel: std::collections::HashSet<i64> = db.get_announce_selection(user_id).await.into_iter().collect();
             let (picker_text, picker_kb) = render_announce_target_picker(true, cid, &chats, &sel);
-            let _ = bot.send_message(teloxide::types::ChatId(user_id as i64), picker_text)
+            let _ = bot.send_message_auto(teloxide::types::ChatId(user_id as i64), picker_text)
                 .parse_mode(ParseMode::Html)
                 .reply_markup(picker_kb)
                 .await;
@@ -4607,13 +4608,13 @@ pub async fn handle_callback_query(
                 }
                 if is_timed {
                     db.set_pending_action(user_id, PendingAction::WaitingForMultiTimedAnnounceTime).await;
-                    let _ = bot.send_message(
+                    let _ = bot.send_message_auto(
                         chat_id,
                         format!("⏳ Выбрано групп: <b>{}</b>.\nУкажите длительность закрепления (напр. <code>30м</code>, <code>2ч</code>, <code>1д</code>):", selected.len()),
                     ).parse_mode(ParseMode::Html).await;
                 } else {
                     db.set_pending_action(user_id, PendingAction::WaitingForMultiAnnouncement).await;
-                    let _ = bot.send_message(
+                    let _ = bot.send_message_auto(
                         chat_id,
                         format!("✍️ Выбрано групп: <b>{}</b>.\nОтправьте текст объявления ответным сообщением — бот сразу опубликует его во все выбранные группы:", selected.len()),
                     ).parse_mode(ParseMode::Html).await;
@@ -5379,7 +5380,7 @@ pub async fn handle_callback_query(
                 return Ok(());
             }
             db.set_pending_action(user_id, PendingAction::WaitingForCustomAiRules { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "📜 <b>[СВОИ ПРАВИЛА ДЛЯ ИИ]</b>\n\nОтправьте в ответ инструкции для нейросети именно по этому чату (например: <i>«Разрешен мат, игры и обсуждение крипты; любые ссылки на левые ТГ-боты удалять»</i>).\n\nДля сброса отправьте <code>/clear</code>.",
             ).parse_mode(ParseMode::Html).await;
@@ -5395,7 +5396,7 @@ pub async fn handle_callback_query(
                 return Ok(());
             }
             db.set_pending_action(user_id, PendingAction::WaitingForAiWhitelistWords { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "🏷️ <b>[СЛОВА-ИСКЛЮЧЕНИЯ ЧАТА]</b>\n\nОтправьте слова, сленг или локальные мемы через запятую (например: <i>овервотч, катка, трейд, дота</i>).\nИИ не будет трогать сообщения с ними.\n\nДля очистки отправьте <code>/clear</code>.",
             ).parse_mode(ParseMode::Html).await;
@@ -5418,7 +5419,7 @@ pub async fn handle_callback_query(
                 format!("<b>Текущий FAQ:</b>\n<blockquote>{}</blockquote>", crate::handlers::group::html_escape(&short))
             };
             db.set_pending_action(user_id, PendingAction::WaitingForAiFaq { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 format!(
                     "❓ <b>[ИИ-FAQ / БАЗА ЗНАНИЙ ЧАТА]</b>\n\n{}\n\nОтправьте новый текст справки (<b>до 20 000 символов</b>), чтобы заменить текущий, или начните с <code>/add </code> чтобы дописать в конец.\n\nДля очистки отправьте <code>/clear</code>.",
@@ -5437,7 +5438,7 @@ pub async fn handle_callback_query(
                 return Ok(());
             }
             db.set_pending_action(user_id, PendingAction::WaitingForAiTestPhrase { target_chat_id: cid }).await;
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 teloxide::types::ChatId(user_id as i64),
                 "🧪 <b>[ПЕСОЧНИЦА ТЕСТА ИИ]</b>\n\nОтправьте любую фразу в этот чат — бот проверит её по текущим правилам группы без банов и покажет отчёт (модель, время, % и вердикт).",
             ).parse_mode(ParseMode::Html).await;

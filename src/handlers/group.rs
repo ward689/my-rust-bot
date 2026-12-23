@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use teloxide::prelude::*;
+use crate::auto_delete::AutoDeleteSendExt;
 use teloxide::types::{
     ChatId, ChatPermissions, InlineKeyboardButton, InlineKeyboardButtonKind,
     InlineKeyboardMarkup, Message, MessageEntityKind, MessageId, ParseMode, UserId,
@@ -198,7 +199,7 @@ pub async fn handle_group_message(
                 db.authenticate_pm(from_user.id.0).await;
                 let user_str = format_user(from_user);
                 let notice = format!("🔓 <b>Пароль принят!</b> Администратор {} успешно авторизован для управления панелью чата.", user_str);
-                if let Ok(sent) = bot.send_message(msg.chat.id, notice).parse_mode(ParseMode::Html).await {
+                if let Ok(sent) = bot.send_message_auto(msg.chat.id, notice).parse_mode(ParseMode::Html).await {
                     let bot_c = bot.clone();
                     let cid = msg.chat.id;
                     let mid = sent.id;
@@ -230,7 +231,7 @@ pub async fn handle_group_message(
                     total_pts
                 );
                 if let Ok(sent_win) = bot
-                    .send_message(msg.chat.id, win_msg)
+                    .send_message_auto(msg.chat.id, win_msg)
                     .parse_mode(ParseMode::Html)
                     .await
                 {
@@ -261,7 +262,7 @@ pub async fn handle_group_message(
                 }
                 let win_msg = crate::grinch::render_solved_message(&user_str, &solved, riddle);
                 if let Ok(sent_win) = bot
-                    .send_message(msg.chat.id, win_msg)
+                    .send_message_auto(msg.chat.id, win_msg)
                     .parse_mode(ParseMode::Html)
                     .await
                 {
@@ -285,7 +286,7 @@ pub async fn handle_group_message(
             let user_str = msg.from.as_ref().map(|u| format_user(u)).unwrap_or_else(|| "Участник".to_string());
             let comeback = get_random_bot_defense_roast();
             let reply = format!("{}, {}", user_str, comeback);
-            if let Ok(sent_roast) = bot.send_message(msg.chat.id, reply).parse_mode(ParseMode::Html).await {
+            if let Ok(sent_roast) = bot.send_message_auto(msg.chat.id, reply).parse_mode(ParseMode::Html).await {
                 let bot_c = bot.clone();
                 let cid = msg.chat.id;
                 let mid = sent_roast.id;
@@ -321,7 +322,7 @@ pub async fn handle_group_message(
             let _ = http_client.post(format!("https://api.telegram.org/bot{}/setChatSlowModeDelay", cfg.teloxide_token))
                 .json(&serde_json::json!({ "chat_id": msg.chat.id.0, "slow_mode_delay": 10 }))
                 .send().await;
-            if let Ok(sent_alert) = bot.send_message(
+            if let Ok(sent_alert) = bot.send_message_auto(
                 msg.chat.id,
                 "⏳ <b>[АВТО-СЛОУМОД]</b> Зафиксирован сильный наплыв сообщений! Включен медленный режим (10 сек на сообщение) на 2 минуты, чтобы остудить флуд.",
             ).parse_mode(ParseMode::Html).await {
@@ -336,7 +337,7 @@ pub async fn handle_group_message(
                         .json(&serde_json::json!({ "chat_id": cid.0, "slow_mode_delay": 0 }))
                         .send().await;
                     let _ = bot_c.delete_message(cid, mid).await;
-                    if let Ok(m2) = bot_c.send_message(cid, "🟢 <b>[АВТО-СЛОУМОД]</b> Флуд утих. Медленный режим отключен!").parse_mode(ParseMode::Html).await {
+                    if let Ok(m2) = bot_c.send_message_auto(cid, "🟢 <b>[АВТО-СЛОУМОД]</b> Флуд утих. Медленный режим отключен!").parse_mode(ParseMode::Html).await {
                         tokio::time::sleep(Duration::from_secs(5)).await;
                         let _ = bot_c.delete_message(cid, m2.id).await;
                     }
@@ -374,7 +375,7 @@ pub async fn handle_group_message(
                         ⏳ Выдан мут на 2 минуты по правилам сообщества.",
                         user_str
                     );
-                    if let Ok(sent_warn) = bot.send_message(msg.chat.id, warning).parse_mode(ParseMode::Html).await {
+                    if let Ok(sent_warn) = bot.send_message_auto(msg.chat.id, warning).parse_mode(ParseMode::Html).await {
                         let bot_c = bot.clone();
                         let cid = msg.chat.id;
                         let mid = sent_warn.id;
@@ -403,7 +404,7 @@ pub async fn handle_group_message(
                 } else {
                     let source_desc = if from_user.is_bot { "Бота / Стороннего сервиса" } else { "Участника" };
                     let warn = format!("🚫 <b>Сообщение от {} удалено.</b> Сбыт и реклама запрещённых веществ запрещены!", source_desc);
-                    if let Ok(sent_warn) = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).await {
+                    if let Ok(sent_warn) = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).await {
                         let bot_c = bot.clone();
                         let cid = msg.chat.id;
                         let mid = sent_warn.id;
@@ -415,7 +416,7 @@ pub async fn handle_group_message(
                 }
             } else {
                 let warn = "🚫 <b>Сообщение от стороннего канала/анонимного бота удалено.</b> Запрещённые вещества строго запрещены!";
-                if let Ok(sent_warn) = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).await {
+                if let Ok(sent_warn) = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).await {
                     let bot_c = bot.clone();
                     let cid = msg.chat.id;
                     let mid = sent_warn.id;
@@ -701,7 +702,7 @@ pub async fn handle_group_message(
                                             {}",
                                             desc, sender_str, html_escape(&verdict.reason), sanction_text
                                         );
-                                        if let Ok(sent_warn) = bot_c.send_message(cid, warn).parse_mode(teloxide::types::ParseMode::Html).await {
+                                        if let Ok(sent_warn) = bot_c.send_message_auto(cid, warn).parse_mode(teloxide::types::ParseMode::Html).await {
                                             let bot_del = bot_c.clone();
                                             let mid = sent_warn.id;
                                             tokio::spawn(async move {
@@ -781,7 +782,7 @@ pub async fn handle_group_message(
                             }
                         }
                         let warn = "⛔ <b>Отправка сообщений от лица сторонних каналов запрещена!</b> Пишите от своего личного профиля или доверенного канала.";
-                        if let Ok(sent) = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).await {
+                        if let Ok(sent) = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).await {
                             let bot_c = bot.clone();
                             let cid = msg.chat.id;
                             let mid = sent.id;
@@ -832,7 +833,7 @@ pub async fn handle_group_message(
                 InlineKeyboardButton::callback("📖 Меню чата", format!("open_user_menu_{}", chat_id)),
             ]]);
 
-            let _ = bot.send_message(msg.chat.id, greeting)
+            let _ = bot.send_message_auto(msg.chat.id, greeting)
                 .parse_mode(ParseMode::Html)
                 .reply_markup(kb)
                 .await;
@@ -844,7 +845,7 @@ pub async fn handle_group_message(
                     Для полноценной защиты чата, музыки и работы фильтров выдайте боту права <b>Администратора</b> (Удаление сообщений и Блокировка участников).",
                     tags
                 );
-                let _ = bot.send_message(msg.chat.id, admin_notice)
+                let _ = bot.send_message_auto(msg.chat.id, admin_notice)
                     .parse_mode(ParseMode::Html)
                     .await;
             }
@@ -891,7 +892,7 @@ pub async fn handle_group_message(
                     }
                     let _ = req.await;
 
-                    let _ = bot.send_message(
+                    let _ = bot.send_message_auto(
                         msg.chat.id,
                         format!("🚨 <b>Обнаружена реклама в имени:</b> {}\n⏳ Выдан мут на 10 минут (до выяснений).", user_str),
                     ).parse_mode(ParseMode::Html).await;
@@ -917,7 +918,7 @@ pub async fn handle_group_message(
                 ],
             ]);
 
-            if let Ok(sent_card) = bot.send_message(msg.chat.id, welcome_card)
+            if let Ok(sent_card) = bot.send_message_auto(msg.chat.id, welcome_card)
                 .parse_mode(ParseMode::Html)
                 .reply_markup(rules_kb)
                 .disable_notification(true)
@@ -1055,7 +1056,7 @@ pub async fn handle_group_message(
                             InlineKeyboardButton::url("📖 Читать правила", "https://graph.org/Pravila-soobshchestva-09-02".parse().unwrap()),
                         ],
                     ]);
-                    if let Ok(sent_warn) = bot.send_message(msg.chat.id, warn)
+                    if let Ok(sent_warn) = bot.send_message_auto(msg.chat.id, warn)
                         .reply_markup(warn_rules_kb)
                         .parse_mode(ParseMode::Html)
                         .disable_notification(true)
@@ -1085,7 +1086,7 @@ pub async fn handle_group_message(
             if is_adm {
                 let _ = bot.delete_message(msg.chat.id, msg.id).await;
                 let warn = "🤐 <i>Включен админский карантин. Обсуждения модерации перенесены в ЛС.</i>";
-                if let Ok(sent) = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
+                if let Ok(sent) = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
                     let bot_c = bot.clone();
                     let cid = msg.chat.id;
                     let mid = sent.id;
@@ -1103,7 +1104,7 @@ pub async fn handle_group_message(
     if let Some(user) = msg.from.as_ref() {
         if !is_shield && db.is_glass_active(user.id.0).await {
             let roast = games::get_random_roast();
-            if let Ok(sent_roast) = bot.send_message(msg.chat.id, format!("🪞 {}", roast)).await {
+            if let Ok(sent_roast) = bot.send_message_auto(msg.chat.id, format!("🪞 {}", roast)).await {
                 let bot_c = bot.clone();
                 let cid = msg.chat.id;
                 let mid = sent_roast.id;
@@ -1122,7 +1123,7 @@ pub async fn handle_group_message(
                 let _ = bot.delete_message(msg.chat.id, msg.id).await;
                 let user_str = format_user(user);
                 let warn = format!("🤐 <i>Голосовые и видеокружки для {} временно заблокированы.</i>", user_str);
-                if let Ok(sent) = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
+                if let Ok(sent) = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
                     let bot_c = bot.clone();
                     let cid = msg.chat.id;
                     let mid = sent.id;
@@ -1138,7 +1139,7 @@ pub async fn handle_group_message(
                 let _ = bot.delete_message(msg.chat.id, msg.id).await;
                 let user_str = format_user(user);
                 let warn = format!("🚫 <i>Стикеры и GIF для {} временно отключены.</i>", user_str);
-                if let Ok(sent) = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
+                if let Ok(sent) = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
                     let bot_c = bot.clone();
                     let cid = msg.chat.id;
                     let mid = sent.id;
@@ -1170,7 +1171,7 @@ pub async fn handle_group_message(
                 user_str,
                 html_escape(raw_text)
             );
-            let _ = bot.send_message(msg.chat.id, formatted).parse_mode(ParseMode::Html).disable_notification(true).await;
+            let _ = bot.send_message_auto(msg.chat.id, formatted).parse_mode(ParseMode::Html).disable_notification(true).await;
             return Ok(());
         }
     }
@@ -1198,7 +1199,7 @@ pub async fn handle_group_message(
                 user_str,
                 html_escape(&polite_text)
             );
-            let _ = bot.send_message(msg.chat.id, formatted).parse_mode(ParseMode::Html).disable_notification(true).await;
+            let _ = bot.send_message_auto(msg.chat.id, formatted).parse_mode(ParseMode::Html).disable_notification(true).await;
             return Ok(());
         }
     }
@@ -1297,7 +1298,7 @@ pub async fn handle_group_message(
                                                     ]]);
                                                     let note_type = if is_video_note { "кружок" } else { "войс" };
                                                     let prompt = format!("🎧 <i>Кому лень слушать этот {} ({} сек) — могу пересказать:</i>", note_type, duration);
-                                                    if let Ok(sent_prompt) = bot.send_message(msg.chat.id, prompt)
+                                                    if let Ok(sent_prompt) = bot.send_message_auto(msg.chat.id, prompt)
                                                         .reply_markup(kb)
                                                         .parse_mode(ParseMode::Html)
                                                         .await
@@ -1507,7 +1508,7 @@ pub async fn handle_group_message(
                 ActionType::MarkSpam => {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, from_user.id.0, chat_id).await;
                     if !is_adm {
-                        let _ = bot.send_message(msg.chat.id, "⛔ Команда <code>/spam</code> доступна только администрации чата.").parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда <code>/spam</code> доступна только администрации чата.").parse_mode(ParseMode::Html).await;
                         return Ok(());
                     }
                     if let Some(reply) = msg.reply_to_message() {
@@ -1523,7 +1524,7 @@ pub async fn handle_group_message(
                             .await;
                         }
                         if let Ok(sent) = bot
-                            .send_message(
+                            .send_message_auto(
                                 msg.chat.id,
                                 "🎯 <b>Сообщение удалено и добавлено в обучение ИИ как пример нарушения!</b>",
                             )
@@ -1540,7 +1541,7 @@ pub async fn handle_group_message(
                         }
                     } else {
                         let _ = bot
-                            .send_message(
+                            .send_message_auto(
                                 msg.chat.id,
                                 "ℹ️ Ответьте (Reply) на пропущенное спам-сообщение командой <code>/spam</code> или <code>апекс спам</code>, чтобы удалить его и обучить нейросеть.",
                             )
@@ -1552,7 +1553,7 @@ pub async fn handle_group_message(
                 ActionType::TrustUser => {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, from_user.id.0, chat_id).await;
                     if !is_adm {
-                        let _ = bot.send_message(msg.chat.id, "⛔ Команда <code>/trust</code> доступна только администрации чата.").parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда <code>/trust</code> доступна только администрации чата.").parse_mode(ParseMode::Html).await;
                         return Ok(());
                     }
                     let target_uid_opt = if let Some(uid) = cmd.target_id {
@@ -1586,9 +1587,9 @@ pub async fn handle_group_message(
                             html_escape(&disp),
                             tid
                         );
-                        let _ = bot.send_message(msg.chat.id, card).parse_mode(ParseMode::Html).disable_notification(true).await;
+                        let _ = bot.send_message_auto(msg.chat.id, card).parse_mode(ParseMode::Html).disable_notification(true).await;
                     } else {
-                        let _ = bot.send_message(
+                        let _ = bot.send_message_auto(
                             msg.chat.id,
                             "ℹ️ Укажите пользователя через <code>/trust @username</code>, ID или ответом (Reply) на сообщение.",
                         ).parse_mode(ParseMode::Html).await;
@@ -1598,7 +1599,7 @@ pub async fn handle_group_message(
                 ActionType::UntrustUser => {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, from_user.id.0, chat_id).await;
                     if !is_adm {
-                        let _ = bot.send_message(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
+                        let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
                         return Ok(());
                     }
                     let target_uid_opt = if let Some(uid) = cmd.target_id {
@@ -1617,25 +1618,25 @@ pub async fn handle_group_message(
                         } else {
                             "⚠️ Пользователь не найден в списке доверенных.".to_string()
                         };
-                        let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
+                        let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
                     }
                     return Ok(());
                 }
                 ActionType::TrustList => {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, from_user.id.0, chat_id).await;
                     if !is_adm {
-                        let _ = bot.send_message(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
+                        let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
                         return Ok(());
                     }
                     let users = db.get_trusted_users().await;
                     let text = render_trusted_users_text(&users);
-                    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).disable_notification(true).await;
                     return Ok(());
                 }
                 ActionType::WhitelistChannelAdd { input } => {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, from_user.id.0, chat_id).await;
                     if !is_adm {
-                        let _ = bot.send_message(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
+                        let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
                         return Ok(());
                     }
 
@@ -1660,7 +1661,7 @@ pub async fn handle_group_message(
                             • Упоминания и ссылки на него в чате разрешены.",
                             html_escape(&title)
                         );
-                        let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
+                        let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
                         return Ok(());
                     }
 
@@ -1669,7 +1670,7 @@ pub async fn handle_group_message(
                         let channels = db.get_whitelisted_channels_list().await;
                         let text = render_whitelist_channels_text(&channels);
                         let kb = build_whitelist_channels_keyboard(chat_id);
-                        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
+                        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
                         return Ok(());
                     }
 
@@ -1680,13 +1681,13 @@ pub async fn handle_group_message(
                         • Упоминания и ссылки на него в чате разрешены.",
                         html_escape(&title)
                     );
-                    let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
                     return Ok(());
                 }
                 ActionType::WhitelistChannelDel { input } => {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, from_user.id.0, chat_id).await;
                     if !is_adm {
-                        let _ = bot.send_message(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
+                        let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
                         return Ok(());
                     }
 
@@ -1710,7 +1711,7 @@ pub async fn handle_group_message(
                         let channels = db.get_whitelisted_channels_list().await;
                         let text = render_whitelist_channels_text(&channels);
                         let kb = build_whitelist_channels_keyboard(chat_id);
-                        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
+                        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
                         return Ok(());
                     }
 
@@ -1720,26 +1721,26 @@ pub async fn handle_group_message(
                     } else {
                         "⚠️ Канал не найден в белом списке.".to_string()
                     };
-                    let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
                     return Ok(());
                 }
                 ActionType::WhitelistChannelList => {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, from_user.id.0, chat_id).await;
                     if !is_adm {
-                        let _ = bot.send_message(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
+                        let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
                         return Ok(());
                     }
                     sync_all_whitelisted_channels(&bot, &db, &http_client).await;
                     let channels = db.get_whitelisted_channels_list().await;
                     let text = render_whitelist_channels_text(&channels);
                     let kb = build_whitelist_channels_keyboard(chat_id);
-                    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
                     return Ok(());
                 }
                 ActionType::AdWhitelistAdd => {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, from_user.id.0, chat_id).await;
                     if !is_adm {
-                        let _ = bot.send_message(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
+                        let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
                         return Ok(());
                     }
                     let target_user_opt = if let Some(uid) = cmd.target_id {
@@ -1763,19 +1764,19 @@ pub async fn handle_group_message(
                             • Фильтры спама не трогают его посты.",
                             name_display, target_uid
                         );
-                        let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
+                        let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
                     } else {
                         let users = db.get_ad_whitelist_users().await;
                         let text = render_ad_whitelist_text(&users);
                         let kb = build_ad_whitelist_keyboard(chat_id);
-                        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
+                        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
                     }
                     return Ok(());
                 }
                 ActionType::AdWhitelistDel => {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, from_user.id.0, chat_id).await;
                     if !is_adm {
-                        let _ = bot.send_message(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
+                        let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
                         return Ok(());
                     }
                     let target_user_opt = if let Some(uid) = cmd.target_id {
@@ -1795,25 +1796,25 @@ pub async fn handle_group_message(
                         } else {
                             "⚠️ Пользователь не найден в белом списке рекламы.".to_string()
                         };
-                        let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
+                        let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).disable_notification(true).await;
                     } else {
                         let users = db.get_ad_whitelist_users().await;
                         let text = render_ad_whitelist_text(&users);
                         let kb = build_ad_whitelist_keyboard(chat_id);
-                        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
+                        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
                     }
                     return Ok(());
                 }
                 ActionType::AdWhitelistList => {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, from_user.id.0, chat_id).await;
                     if !is_adm {
-                        let _ = bot.send_message(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
+                        let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
                         return Ok(());
                     }
                     let users = db.get_ad_whitelist_users().await;
                     let text = render_ad_whitelist_text(&users);
                     let kb = build_ad_whitelist_keyboard(chat_id);
-                    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).disable_notification(true).await;
                     return Ok(());
                 }
                 _ => {}
@@ -1823,13 +1824,13 @@ pub async fn handle_group_message(
             if let ActionType::Purge { duration_secs, stop } = cmd.action {
                 let is_auth = db.is_admin_authenticated(chat_id, from_user.id.0).await || is_owner_check(from_user.id.0, &cfg, &db).await;
                 if !is_auth {
-                    let _ = bot.send_message(msg.chat.id, "🔒 <b>Команда защищена!</b> Нажмите <code>/help</code> и авторизуйтесь в панели администратора.").parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, "🔒 <b>Команда защищена!</b> Нажмите <code>/help</code> и авторизуйтесь в панели администратора.").parse_mode(ParseMode::Html).await;
                     return Ok(());
                 }
 
                 if stop {
                     db.stop_purge(chat_id).await;
-                    let _ = bot.send_message(
+                    let _ = bot.send_message_auto(
                         msg.chat.id,
                         "🛡️ <b>Судная ночь остановлена досрочно!</b>\n\nВсе фильтры и правила чата снова в строю.",
                     ).parse_mode(ParseMode::Html).await;
@@ -1848,7 +1849,7 @@ pub async fn handle_group_message(
                     <i>Остановить досрочно: <code>/purge stop</code></i>",
                     dur_str
                 );
-                let _ = bot.send_message(msg.chat.id, purge_msg).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, purge_msg).parse_mode(ParseMode::Html).await;
 
                 let bot_c = bot.clone();
                 let cid = msg.chat.id;
@@ -1858,7 +1859,7 @@ pub async fn handle_group_message(
                     tokio::time::sleep(Duration::from_secs(d_secs)).await;
                     if db_c.is_purge_active(cid.0).await {
                         db_c.stop_purge(cid.0).await;
-                        let _ = bot_c.send_message(
+                        let _ = bot_c.send_message_auto(
                             cid,
                             "🛡️ <b>Судная ночь завершена!</b>\n\nВсе правила и фильтры чата снова включены. Возвращаемся к нормальному общению!",
                         ).parse_mode(ParseMode::Html).await;
@@ -1871,7 +1872,7 @@ pub async fn handle_group_message(
             if let ActionType::Clean { count } = cmd.action {
                 let is_auth = db.is_admin_authenticated(chat_id, from_user.id.0).await || is_owner_check(from_user.id.0, &cfg, &db).await;
                 if !is_auth {
-                    let _ = bot.send_message(msg.chat.id, "🔒 <b>Команда доступна только авторизованной администрации!</b>").parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, "🔒 <b>Команда доступна только авторизованной администрации!</b>").parse_mode(ParseMode::Html).await;
                     return Ok(());
                 }
 
@@ -1885,7 +1886,7 @@ pub async fn handle_group_message(
                     }
                 }
                 let confirm = format!("🧹 <b>[ОЧИСТКА ЧАТА]</b>\nУспешно удалено сообщений: <b>{}</b>", deleted);
-                if let Ok(sent) = bot.send_message(msg.chat.id, confirm).parse_mode(ParseMode::Html).await {
+                if let Ok(sent) = bot.send_message_auto(msg.chat.id, confirm).parse_mode(ParseMode::Html).await {
                     let bot_c = bot.clone();
                     let cid = msg.chat.id;
                     let mid = sent.id;
@@ -1902,7 +1903,7 @@ pub async fn handle_group_message(
                 let _ = bot.delete_message(msg.chat.id, msg.id).await;
                 if text.trim().is_empty() {
                     let pm_hint = "💌 <b>[АНОНИМНЫЕ ЗАПИСКИ]</b>\n\nЧтобы отправить записку в группу анонимно, напишите:\n<code>/anon [текст вашей записки]</code>\n\n⏳ <i>В чате действует кулдаун 2 часа: после отправки одной записки следующую любой участник сможет отправить только через 2 часа!</i>";
-                    let _ = bot.send_message(teloxide::types::ChatId(from_user.id.0 as i64), pm_hint).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(teloxide::types::ChatId(from_user.id.0 as i64), pm_hint).parse_mode(ParseMode::Html).await;
                     return Ok(());
                 }
 
@@ -1915,7 +1916,7 @@ pub async fn handle_group_message(
                             ⏳ <i>Следующая анонимная записка доступна через 2 часа.</i>",
                             html_escape(&text)
                         );
-                        let _ = bot.send_message(msg.chat.id, note_post).parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(msg.chat.id, note_post).parse_mode(ParseMode::Html).await;
                     }
                     Err(remaining) => {
                         let mins = remaining / 60;
@@ -1925,7 +1926,7 @@ pub async fn handle_group_message(
                             Предыдущая записка была отправлена недавно. Следующую можно отправить через: <b>{} мин. {} сек.</b>",
                             mins, secs
                         );
-                        let _ = bot.send_message(teloxide::types::ChatId(from_user.id.0 as i64), notice).parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(teloxide::types::ChatId(from_user.id.0 as i64), notice).parse_mode(ParseMode::Html).await;
                     }
                 }
                 return Ok(());
@@ -1945,7 +1946,7 @@ pub async fn handle_group_message(
 
                 if let Some(tid) = resolved_target_id {
                     if tid == from_user.id.0 {
-                        let _ = bot.send_message(teloxide::types::ChatId(from_user.id.0 as i64), "😅 Вы не можете указать в симпатиях самого себя!").await;
+                        let _ = bot.send_message_auto(teloxide::types::ChatId(from_user.id.0 as i64), "😅 Вы не можете указать в симпатиях самого себя!").await;
                         return Ok(());
                     }
 
@@ -1960,7 +1961,7 @@ pub async fn handle_group_message(
                             Сделайте первый шаг — напишите друг другу!",
                             target_name
                         );
-                        let _ = bot.send_message(teloxide::types::ChatId(from_user.id.0 as i64), pm_user).parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(teloxide::types::ChatId(from_user.id.0 as i64), pm_user).parse_mode(ParseMode::Html).await;
 
                         let pm_target = format!(
                             "💘 <b>[ВЗАИМНАЯ СИМПАТИЯ!]</b>\n\n\
@@ -1968,18 +1969,18 @@ pub async fn handle_group_message(
                             Сделайте первый шаг — напишите друг другу!",
                             user_name
                         );
-                        let _ = bot.send_message(teloxide::types::ChatId(tid as i64), pm_target).parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(teloxide::types::ChatId(tid as i64), pm_target).parse_mode(ParseMode::Html).await;
                     } else {
                         let pm_saved = "💖 <b>Ваша тайная симпатия сохранена!</b>\n\n\
                             Никто в группе об этом не узнает. Если этот участник тоже укажет вас через <code>/crush</code>, бот мгновенно свяжет вас в личных сообщениях!";
-                        let _ = bot.send_message(teloxide::types::ChatId(from_user.id.0 as i64), pm_saved).parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(teloxide::types::ChatId(from_user.id.0 as i64), pm_saved).parse_mode(ParseMode::Html).await;
                     }
                 } else {
                     let hint = "💘 <b>[ТАЙНЫЕ СИМПАТИИ]</b>\n\n\
                         Укажите пользователя через @username:\n\
                         <code>/crush @username</code>\n\n\
                         <i>Ваш выбор абсолютно анонимен. Если симпатия окажется взаимной — бот напишет обоим в ЛС!</i>";
-                    let _ = bot.send_message(teloxide::types::ChatId(from_user.id.0 as i64), hint).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(teloxide::types::ChatId(from_user.id.0 as i64), hint).parse_mode(ParseMode::Html).await;
                 }
                 return Ok(());
             }
@@ -1987,12 +1988,12 @@ pub async fn handle_group_message(
             // Global Broadcast / Глобальное вещание по всей сети
             if let ActionType::Broadcast { message } = cmd.action {
                 if !is_owner_check(from_user.id.0, &cfg, &db).await {
-                    let _ = bot.send_message(msg.chat.id, "⛔ Глобальное вещание доступно только Главному Владельцу сети!").await;
+                    let _ = bot.send_message_auto(msg.chat.id, "⛔ Глобальное вещание доступно только Главному Владельцу сети!").await;
                     return Ok(());
                 }
 
                 if message.trim().is_empty() {
-                    let _ = bot.send_message(msg.chat.id, "📢 Введите текст объявления: <code>/broadcast [текст]</code>").parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, "📢 Введите текст объявления: <code>/broadcast [текст]</code>").parse_mode(ParseMode::Html).await;
                     return Ok(());
                 }
 
@@ -2006,13 +2007,13 @@ pub async fn handle_group_message(
                 );
 
                 for c in chats {
-                    if bot.send_message(teloxide::types::ChatId(c.id), &post_text).parse_mode(ParseMode::Html).await.is_ok() {
+                    if bot.send_message_auto(teloxide::types::ChatId(c.id), &post_text).parse_mode(ParseMode::Html).await.is_ok() {
                         count += 1;
                     }
                 }
 
                 let rep = format!("✅ Объявление успешно отправлено во все подключенные чаты сети: <b>{}</b>", count);
-                let _ = bot.send_message(msg.chat.id, rep).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, rep).parse_mode(ParseMode::Html).await;
                 return Ok(());
             }
 
@@ -2063,7 +2064,7 @@ pub async fn handle_group_message(
                 .await?;
                 return Ok(());
             } else {
-                let _ = bot.send_message(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
+                let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда доступна только администрации чата.").await;
                 return Ok(());
             }
         }
@@ -2256,7 +2257,7 @@ pub async fn handle_group_message(
                         if perms.can_ai_tuning { "🟢" } else { "🔴" },
                         if perms.can_global_ban { "🟢" } else { "🔴" },
                     );
-                    let _ = bot.send_message(msg.chat.id, reply_txt).parse_mode(ParseMode::Html).reply_parameters(teloxide::types::ReplyParameters::new(msg.id)).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_txt).parse_mode(ParseMode::Html).reply_parameters(teloxide::types::ReplyParameters::new(msg.id)).await;
                     return Ok(());
                 } else if low_cmd == "кто админ" || low_cmd == "админы" || low_cmd == "/staff" {
                     let role_users = db.get_all_role_users().await;
@@ -2275,7 +2276,7 @@ pub async fn handle_group_message(
                     } else {
                         entries.into_iter().map(|(_, s)| s).collect::<Vec<_>>().join("\n")
                     };
-                    let _ = bot.send_message(msg.chat.id, format!("👑 <b>ПЕРСОНАЛ ЧАТА (ИЕРАРХИЯ)</b>\n━━━━━━━━━━━━━━━\n{}", body)).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, format!("👑 <b>ПЕРСОНАЛ ЧАТА (ИЕРАРХИЯ)</b>\n━━━━━━━━━━━━━━━\n{}", body)).parse_mode(ParseMode::Html).await;
                     return Ok(());
                 } else if low_cmd.starts_with("повысить") || low_cmd.starts_with("понизить") || low_cmd.starts_with("+модер") || low_cmd.starts_with("-модер") {
                     let actor_rank = db.get_user_rank(from_user.id.0).await;
@@ -2321,12 +2322,12 @@ pub async fn handle_group_message(
                         if let Some((target_uid, target_name)) = resolved_target {
                             let target_rank = db.get_user_rank(target_uid).await;
                             if !is_owner && target_rank >= actor_rank {
-                                let _ = bot.send_message(msg.chat.id, "⛔ Нельзя менять ранг администратору равного или более высокого уровня!").reply_parameters(teloxide::types::ReplyParameters::new(msg.id)).await;
+                                let _ = bot.send_message_auto(msg.chat.id, "⛔ Нельзя менять ранг администратору равного или более высокого уровня!").reply_parameters(teloxide::types::ReplyParameters::new(msg.id)).await;
                                 return Ok(());
                             }
                             if low_cmd.starts_with("понизить") || low_cmd.starts_with("-модер") {
                                 db.clear_user_roles(target_uid).await;
-                                let _ = bot.send_message(msg.chat.id, format!("⬇️ С пользователя <b>{}</b> сняты админ-роли.", html_escape(&target_name))).parse_mode(ParseMode::Html).await;
+                                let _ = bot.send_message_auto(msg.chat.id, format!("⬇️ С пользователя <b>{}</b> сняты админ-роли.", html_escape(&target_name))).parse_mode(ParseMode::Html).await;
                             } else {
                                 let max_assignable = if is_owner { 5 } else { 4 };
                                 let requested_lvl = low_cmd
@@ -2336,7 +2337,7 @@ pub async fn handle_group_message(
                                     .unwrap_or((target_rank + 1).min(4))
                                     .clamp(1, max_assignable);
                                 if !is_owner && requested_lvl >= actor_rank {
-                                    let _ = bot.send_message(msg.chat.id, "⛔ Нельзя выдать ранг равный или выше вашего!").await;
+                                    let _ = bot.send_message_auto(msg.chat.id, "⛔ Нельзя выдать ранг равный или выше вашего!").await;
                                     return Ok(());
                                 }
                                 let role_name = match requested_lvl {
@@ -2348,11 +2349,11 @@ pub async fn handle_group_message(
                                 };
                                 db.clear_user_roles(target_uid).await;
                                 let _ = db.add_user_role(target_uid, role_name).await;
-                                let _ = bot.send_message(msg.chat.id, format!("⬆️ Пользователь <b>{}</b> назначен: <b>{} (Ур.{})</b>", html_escape(&target_name), role_name, requested_lvl)).parse_mode(ParseMode::Html).await;
+                                let _ = bot.send_message_auto(msg.chat.id, format!("⬆️ Пользователь <b>{}</b> назначен: <b>{} (Ур.{})</b>", html_escape(&target_name), role_name, requested_lvl)).parse_mode(ParseMode::Html).await;
                             }
                             return Ok(());
                         } else {
-                            let _ = bot.send_message(
+                            let _ = bot.send_message_auto(
                                 msg.chat.id,
                                 "ℹ️ <b>Использование:</b> ответьте на сообщение или укажите <code>@username</code>\n• <code>повысить 3 @user</code>\n• <code>понизить @user</code>",
                             ).parse_mode(ParseMode::Html).reply_parameters(teloxide::types::ReplyParameters::new(msg.id)).await;
@@ -2477,7 +2478,7 @@ async fn execute_ai_verdict_action(
     };
 
     if let Ok(sent_warn) = bot
-        .send_message(ChatId(chat_id), warn_html)
+        .send_message_auto(ChatId(chat_id), warn_html)
         .parse_mode(ParseMode::Html)
         .await
     {
@@ -2561,7 +2562,7 @@ pub async fn handle_start_command(
 
     let welcome_text = render_start_short_text(&from_user.first_name);
     let keyboard = build_group_user_keyboard(chat_id);
-    if let Ok(sent) = bot.send_message(msg.chat.id, welcome_text).parse_mode(ParseMode::Html).reply_markup(keyboard).await {
+    if let Ok(sent) = bot.send_message_auto(msg.chat.id, welcome_text).parse_mode(ParseMode::Html).reply_markup(keyboard).await {
         let bot_del = bot.clone();
         let cid = msg.chat.id;
         let mid = sent.id;
@@ -2603,7 +2604,7 @@ pub async fn handle_group_help_or_start(
             let stats = db.get_chat_stats(chat_id).await;
             let text = render_admin_panel_text(&chat, is_owner, user_id, &tab, &active_mutes, &active_clowns, stats);
             let keyboard = build_group_admin_keyboard(chat_id, &chat, &tab, &active_mutes, &active_clowns, is_voice_muted, user_id);
-            let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await;
+            let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await;
         } else {
             let text = format!(
                 "🔒 <b>[ПАНЕЛЬ УПРАВЛЕНИЯ ЧАТОМ: ЗАЩИЩЕНО]</b>\n\n\
@@ -2617,12 +2618,12 @@ pub async fn handle_group_help_or_start(
             let keyboard = InlineKeyboardMarkup::new(vec![vec![
                 InlineKeyboardButton::callback("🔐 Ввести мастер-пароль", format!("admin_login_{}", chat_id)),
             ]]);
-            let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await;
+            let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await;
         }
     } else {
         let text = render_user_menu_text(from_user);
         let keyboard = build_group_user_keyboard(chat_id);
-        if let Ok(sent) = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await {
+        if let Ok(sent) = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await {
             let bot_del = bot.clone();
             let cid = msg.chat.id;
             let mid = sent.id;
@@ -2650,7 +2651,7 @@ pub async fn handle_help_command(
     let chat_id = msg.chat.id.0;
     let text = render_help_short_text();
     let kb = build_help_short_keyboard(chat_id);
-    if let Ok(sent) = bot.send_message(msg.chat.id, text)
+    if let Ok(sent) = bot.send_message_auto(msg.chat.id, text)
         .parse_mode(ParseMode::Html)
         .reply_markup(kb)
         .disable_notification(true)
@@ -2699,7 +2700,7 @@ pub async fn handle_report_command(
         <i>Модераторы получили экстренное уведомление и уже рассматривают ситуацию.</i>",
         user_mention
     );
-    if let Ok(sent_ack) = bot.send_message(msg.chat.id, ack_msg).parse_mode(ParseMode::Html).disable_notification(true).await {
+    if let Ok(sent_ack) = bot.send_message_auto(msg.chat.id, ack_msg).parse_mode(ParseMode::Html).disable_notification(true).await {
         let bot_c = bot.clone();
         let cid = msg.chat.id;
         let mid = sent_ack.id;
@@ -2788,7 +2789,7 @@ pub async fn handle_report_command(
     };
 
     let log_cid = db.get_log_channel(cfg.log_channel_id).await;
-    let _ = bot.send_message(teloxide::types::ChatId(log_cid), alert_text)
+    let _ = bot.send_message_auto(teloxide::types::ChatId(log_cid), alert_text)
         .parse_mode(ParseMode::Html)
         .reply_markup(kb)
         .await;
@@ -4478,7 +4479,7 @@ pub async fn handle_cookie_command(
                 format_user(from_user),
                 html_escape(&prediction)
             );
-            let _ = bot.send_message(msg.chat.id, reply).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, reply).parse_mode(ParseMode::Html).await;
         }
         Err(remaining_secs) => {
             let hours = remaining_secs / 3600;
@@ -4489,7 +4490,7 @@ pub async fn handle_cookie_command(
                 Вы уже открывали печенье недавно. Следующее предсказание станет доступно через: <b>{} ч. {} мин. {} сек.</b>",
                 format_user(from_user), hours, mins, secs
             );
-            let _ = bot.send_message(msg.chat.id, reply).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, reply).parse_mode(ParseMode::Html).await;
         }
     }
     Ok(())
@@ -4507,7 +4508,7 @@ pub async fn handle_santa_command(
     let kb = InlineKeyboardMarkup::new(vec![vec![
         InlineKeyboardButton::callback("❌ Закрыть", "close_panel".to_string()),
     ]]);
-    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await;
+    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await;
     Ok(())
 }
 
@@ -4527,7 +4528,7 @@ pub async fn handle_music_track_command(
             let has_seek = track.is_video || track.media_type == "movie" || track.media_type == "serial";
             let text = crate::handlers::callback::render_music_player_text(&track.title, &track.requested_by, track.is_playing, track.volume, public_dj, track.is_8d, track.is_video, &track.media_type);
             let kb = crate::handlers::callback::build_music_player_keyboard(chat_id, track.is_playing, public_dj, track.is_8d, has_seek);
-            let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await;
+            let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await;
         } else {
             let help_text = "🎵 <b>Музыка, клипы и фильмы в голосовом чате:</b>\n\n\
                 👉 <b>Команды:</b>\n\
@@ -4540,7 +4541,7 @@ pub async fn handle_music_track_command(
                 • <code>апекс пропустить</code> — переключить на следующий трек/видео ⏭️\n\n\
                 🎙️ <b>Ассистент:</b> @apexmusic12\n\
                 <i>(Убедитесь, что ассистент в группе и запущен голосовой чат!)</i>";
-            let _ = bot.send_message(msg.chat.id, help_text).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, help_text).parse_mode(ParseMode::Html).await;
         }
     } else {
         // Permission check if a session is already active
@@ -4559,7 +4560,7 @@ pub async fn handle_music_track_command(
                     <code>[ 🔓 Поделиться доступом ]</code> под плеером, чтобы открыть пульт для всех!",
                     active_track.requested_by
                 );
-                let _ = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
                 return Ok(());
             }
         }
@@ -4595,7 +4596,7 @@ pub async fn handle_music_track_command(
                                 html_escape(title),
                                 format_user(from_user)
                             );
-                            let _ = bot.send_message(msg.chat.id, queued_msg).parse_mode(ParseMode::Html).await;
+                            let _ = bot.send_message_auto(msg.chat.id, queued_msg).parse_mode(ParseMode::Html).await;
                             return Ok(());
                         }
 
@@ -4616,7 +4617,7 @@ pub async fn handle_music_track_command(
                         let public_dj = db.is_music_public_dj(chat_id).await;
                         let text = crate::handlers::callback::render_music_player_text(&track.title, &track.requested_by, true, 100, public_dj, false, false, "audio");
                         let kb = crate::handlers::callback::build_music_player_keyboard(chat_id, true, public_dj, false, false);
-                        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await;
+                        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await;
                     }
                 } else {
                     let mut error_notice = "Ошибка запуска трека в голосовом чате".to_string();
@@ -4633,7 +4634,7 @@ pub async fn handle_music_track_command(
                         2. Ассистент <b>@apexmusic12</b> добавлен в эту группу и у него есть право говорить!",
                         html_escape(&error_notice)
                     );
-                    let _ = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
                 }
             }
             Err(e) => {
@@ -4641,7 +4642,7 @@ pub async fn handle_music_track_command(
                     "⚠️ <b>[МУЗЫКА В ВОЙС-ЧАТЕ]</b>\n\nСлужба ассистента временно недоступна: {}\nУбедитесь, что фоновый сервис ассистента запущен.",
                     e
                 );
-                let _ = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
             }
         }
     }
@@ -4876,7 +4877,7 @@ pub async fn handle_kino_command(
     let text = crate::kino::render_kino_tender_text(&session);
     let kb = crate::kino::build_kino_tender_keyboard(&session);
     if let Ok(sent) = bot
-        .send_message(msg.chat.id, text)
+        .send_message_auto(msg.chat.id, text)
         .parse_mode(ParseMode::Html)
         .reply_markup(kb)
         .await
@@ -4951,7 +4952,7 @@ pub async fn handle_music_video_command(
             <i>(Убедитесь, что в чате запущен видеочат!)</i>",
             icon, title_desc, cmd_desc
         );
-        let _ = bot.send_message(msg.chat.id, help_text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, help_text).parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
@@ -4972,7 +4973,7 @@ pub async fn handle_music_video_command(
                     <code>[ 🔓 Поделиться доступом ]</code> под плеером, чтобы открыть доступ всем!",
                     active_track.requested_by
                 );
-                let _ = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
                 return Ok(());
             }
         }
@@ -4984,7 +4985,7 @@ pub async fn handle_music_video_command(
         "serial" => "📺 <i>Ищу серию, готовлю трансляцию...</i>",
         _ => "🎬 <i>Ищу видео, готовлю трансляцию...</i>",
     };
-    let loading_msg = bot.send_message(msg.chat.id, search_notice).parse_mode(ParseMode::Html).await?;
+    let loading_msg = bot.send_message_auto(msg.chat.id, search_notice).parse_mode(ParseMode::Html).await?;
     start_media_stream_in_vc(
         bot,
         db,
@@ -5015,14 +5016,14 @@ pub async fn handle_radio_command(
     let is_chat_admin = is_group_admin_or_owner(bot, db, cfg, user_id, chat_id).await;
 
     if !is_owner && !is_chat_admin {
-        let _ = bot.send_message(
+        let _ = bot.send_message_auto(
             msg.chat.id,
             "⛔ <b>Доступ ограничен:</b> Включать круглосуточное радио в голосовой чат могут только администраторы чата!"
         ).parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
-    let progress_msg = bot.send_message(
+    let progress_msg = bot.send_message_auto(
         msg.chat.id,
         "📻 <b>Подключаюсь к радиостанции 24/7...</b>\n<i>Запускаю непрерывный прямой эфир в голосовой чат...</i>"
     ).parse_mode(ParseMode::Html).await;
@@ -5072,16 +5073,16 @@ pub async fn handle_radio_command(
                 if let Ok(m) = progress_msg {
                     let _ = bot.edit_message_text(msg.chat.id, m.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await;
                 } else {
-                    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await;
+                    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await;
                 }
             }
         }
         Ok(res) => {
             let err = res.text().await.unwrap_or_default();
-            let _ = bot.send_message(msg.chat.id, format!("❌ Ошибка включения радио: {}", err)).await;
+            let _ = bot.send_message_auto(msg.chat.id, format!("❌ Ошибка включения радио: {}", err)).await;
         }
         Err(e) => {
-            let _ = bot.send_message(msg.chat.id, format!("❌ Не удалось связаться с голосовым ассистентом: {}", e)).await;
+            let _ = bot.send_message_auto(msg.chat.id, format!("❌ Не удалось связаться с голосовым ассистентом: {}", e)).await;
         }
     }
 
@@ -5105,7 +5106,7 @@ pub async fn handle_music_8d_command(
 
         if !is_owner && !is_admin && !is_author && !is_public_dj {
             let warn = "🔒 <b>Управлять 8D Audio могут только автор сессии или администраторы!</b>";
-            let _ = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
             return Ok(());
         }
 
@@ -5129,9 +5130,9 @@ pub async fn handle_music_8d_command(
         } else {
             "🎧 <b>[8D AUDIO ВЫКЛЮЧЕНО]</b>\n\nВозвращено стандартное стереозвучание."
         };
-        let _ = bot.send_message(msg.chat.id, status_msg).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, status_msg).parse_mode(ParseMode::Html).await;
     } else {
-        let _ = bot.send_message(msg.chat.id, "ℹ️ Сейчас ничего не воспроизводится в голосовом чате.").await;
+        let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Сейчас ничего не воспроизводится в голосовом чате.").await;
     }
     Ok(())
 }
@@ -5186,13 +5187,13 @@ pub async fn handle_music_queue_command(
                         InlineKeyboardButton::callback("❌ Закрыть", "close_panel".to_string()),
                     ],
                 ]);
-                let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await;
+                let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await;
                 return Ok(());
             }
         }
         _ => {}
     }
-    let _ = bot.send_message(msg.chat.id, "ℹ️ Сейчас в очереди нет треков или сервис временно недоступен.").await;
+    let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Сейчас в очереди нет треков или сервис временно недоступен.").await;
     Ok(())
 }
 
@@ -5213,7 +5214,7 @@ pub async fn handle_music_skip_command(
 
         if !is_owner && !is_admin && !is_author && !is_public_dj {
             let warn = "🔒 <b>Пропускать треки могут только автор плейлиста или администраторы!</b>\nЛибо автор может нажать <code>[ 🔓 Поделиться доступом ]</code> в пульте плеера.";
-            let _ = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).await;
             return Ok(());
         }
 
@@ -5230,18 +5231,18 @@ pub async fn handle_music_skip_command(
                     db.set_music_track(chat_id, updated).await;
 
                     let reply = format!("⏭️ <b>[ТРЕК ПРОПУЩЕН]</b>\n\n🎶 <b>Сейчас играет:</b> <code>{}</code>", html_escape(next_title));
-                    let _ = bot.send_message(msg.chat.id, reply).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply).parse_mode(ParseMode::Html).await;
                     return Ok(());
                 } else if status == "empty" {
                     db.stop_music(chat_id).await;
                     let reply = "⏹️ <b>[ОЧЕРЕДЬ ЗАВЕРШЕНА]</b>\n\nБольше треков в очереди нет. Ассистент покинул голосовой чат.";
-                    let _ = bot.send_message(msg.chat.id, reply).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply).parse_mode(ParseMode::Html).await;
                     return Ok(());
                 }
             }
         }
     }
-    let _ = bot.send_message(msg.chat.id, "ℹ️ Сейчас нет активного трека для пропуска.").await;
+    let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Сейчас нет активного трека для пропуска.").await;
     Ok(())
 }
 
@@ -5334,7 +5335,7 @@ async fn execute_command(
     let target_user = match resolve_target_user(bot, msg, &cmd, db).await {
         Ok(opt) => opt,
         Err(err_msg) => {
-            let _ = bot.send_message(msg.chat.id, err_msg).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, err_msg).parse_mode(ParseMode::Html).await;
             return Ok(());
         }
     };
@@ -5378,7 +5379,7 @@ async fn execute_command(
             );
 
             for &owner in &cfg.owners {
-                let _ = bot.send_message(ChatId(owner as i64), &alert).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(ChatId(owner as i64), &alert).parse_mode(ParseMode::Html).await;
             }
 
             logger::log_antinuke_event(bot, log_cid, chat_title, &moderator_str, action_count).await;
@@ -5388,7 +5389,7 @@ async fn execute_command(
                 ⚡ С него немедленно отозваны все права администратора, а профиль заморожен до решения Владельца сети.",
                 moderator_str, action_count
             );
-            let _ = bot.send_message(msg.chat.id, group_msg).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, group_msg).parse_mode(ParseMode::Html).await;
             return Ok(());
         }
     }
@@ -5419,7 +5420,7 @@ async fn execute_command(
                         <i>Применить санкции может исключительно Владелец группы или Главный администратор!</i>",
                         target_str
                     );
-                    let _ = bot.send_message(msg.chat.id, reject_msg).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reject_msg).parse_mode(ParseMode::Html).await;
                     return Ok(());
                 }
             }
@@ -5430,7 +5431,7 @@ async fn execute_command(
         ActionType::Mute { duration_secs, reason } => {
             if eff_perms.max_mute_secs > 0 && (duration_secs == 0 || duration_secs > eff_perms.max_mute_secs) {
                 let max_str = format_duration(eff_perms.max_mute_secs);
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     msg.chat.id,
                     format!("❌ <b>Отказ в доступе!</b>\nВаша роль ограничена максимальным сроком мута: <b>{}</b>.", max_str)
                 ).parse_mode(ParseMode::Html).await;
@@ -5465,14 +5466,14 @@ async fn execute_command(
                         InlineKeyboardButton::callback("❌ Отмена", format!("mute_cancel_{}", nonce)),
                     ],
                 ]);
-                let _ = bot.send_message(msg.chat.id, prompt).parse_mode(ParseMode::Html).reply_markup(kb).await;
+                let _ = bot.send_message_auto(msg.chat.id, prompt).parse_mode(ParseMode::Html).reply_markup(kb).await;
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ <b>Укажите нарушителя:</b>\n• Ответьте на его сообщение: <code>апекс мут 2м [причина]</code>\n• Или укажите юзернейм/ID: <code>апекс мут @user 2м</code>").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ <b>Укажите нарушителя:</b>\n• Ответьте на его сообщение: <code>апекс мут 2м [причина]</code>\n• Или укажите юзернейм/ID: <code>апекс мут @user 2м</code>").parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::Ban { duration_secs, reason } => {
             if !eff_perms.can_ban {
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     msg.chat.id,
                     "❌ <b>Отказ в доступе!</b>\nВаша роль не имеет права блокировать (банить) участников чата."
                 ).parse_mode(ParseMode::Html).await;
@@ -5524,7 +5525,7 @@ async fn execute_command(
                             "🔨 <b>Пользователь {} заблокирован!</b>\n⏳ <b>Срок:</b> {}\n📝 <b>Причина:</b> <i>{}</i>{}",
                             target_str, duration_str, html_escape(&reason), scope_text
                         );
-                        let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
 
                         logger::log_moderation(
                             bot,
@@ -5560,11 +5561,11 @@ async fn execute_command(
                             <i>Ответ Telegram:</i> <code>{}</code>",
                             explanation, html_escape(&err_str)
                         );
-                        let _ = bot.send_message(msg.chat.id, reply).parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(msg.chat.id, reply).parse_mode(ParseMode::Html).await;
                     }
                 }
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ <b>Укажите нарушителя:</b>\n• Ответьте на его сообщение: <code>апекс бан 2д [причина]</code>\n• Или укажите юзернейм/ID: <code>апекс бан @user 2д</code>").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ <b>Укажите нарушителя:</b>\n• Ответьте на его сообщение: <code>апекс бан 2д [причина]</code>\n• Или укажите юзернейм/ID: <code>апекс бан @user 2д</code>").parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::Unmute => {
@@ -5579,7 +5580,7 @@ async fn execute_command(
                 if res.is_ok() {
                     db.remove_active_mute(chat.id, target_user.id.0).await;
                     let reply_text = format!("🔊 <b>Пользователь {} размучен!</b>", target_str);
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
 
                     logger::log_moderation(
                         bot,
@@ -5595,10 +5596,10 @@ async fn execute_command(
                     )
                     .await;
                 } else {
-                    let _ = bot.send_message(msg.chat.id, "❌ Не удалось снять мут с пользователя.").await;
+                    let _ = bot.send_message_auto(msg.chat.id, "❌ Не удалось снять мут с пользователя.").await;
                 }
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ Ответьте на сообщение нарушителя командой: <code>апекс размут</code>").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Ответьте на сообщение нарушителя командой: <code>апекс размут</code>").parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::Unban => {
@@ -5607,7 +5608,7 @@ async fn execute_command(
                 let res = bot.unban_chat_member(msg.chat.id, target_user.id).await;
                 if res.is_ok() {
                     let reply_text = format!("🕊️ <b>Пользователь {} разблокирован!</b>", target_str);
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
 
                     logger::log_moderation(
                         bot,
@@ -5623,15 +5624,15 @@ async fn execute_command(
                     )
                     .await;
                 } else {
-                    let _ = bot.send_message(msg.chat.id, "❌ Не удалось разблокировать пользователя.").await;
+                    let _ = bot.send_message_auto(msg.chat.id, "❌ Не удалось разблокировать пользователя.").await;
                 }
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ Ответьте на сообщение нарушителя командой: <code>апекс разбан</code>").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Ответьте на сообщение нарушителя командой: <code>апекс разбан</code>").parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::Warn { reason } => {
             if !eff_perms.can_warn {
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     msg.chat.id,
                     "❌ <b>Отказ в доступе!</b>\nВаша роль не имеет права выдавать предупреждения (варны)."
                 ).parse_mode(ParseMode::Html).await;
@@ -5648,7 +5649,7 @@ async fn execute_command(
                         "⛔ <b>Пользователь {} получил 5-й варн и заблокирован!</b>\n📝 <b>Причина:</b> <i>{}</i>",
                         target_str, html_escape(&reason)
                     );
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
 
                     logger::log_moderation(
                         bot,
@@ -5676,7 +5677,7 @@ async fn execute_command(
                         "⚠️ <b>Пользователь {} получил {}-е предупреждение!</b>\n⏳ <b>Выдан мут на 24 часа.</b>\n📝 <b>Причина:</b> <i>{}</i>",
                         target_str, warn_count, html_escape(&reason)
                     );
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
 
                     logger::log_moderation(
                         bot,
@@ -5696,7 +5697,7 @@ async fn execute_command(
                         "⚠️ <b>Пользователь {} получил предупреждение [{}/5]!</b>\n📝 <b>Причина:</b> <i>{}</i>",
                         target_str, warn_count, html_escape(&reason)
                     );
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
 
                     logger::log_moderation(
                         bot,
@@ -5713,7 +5714,7 @@ async fn execute_command(
                     .await;
                 }
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ Ответьте на сообщение нарушителя командой: <code>апекс варн [причина]</code>").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Ответьте на сообщение нарушителя командой: <code>апекс варн [причина]</code>").parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::Unwarn => {
@@ -5721,7 +5722,7 @@ async fn execute_command(
                 let target_str = format_user(&target_user);
                 db.reset_warns(target_user.id.0, chat.id).await;
                 let reply_text = format!("✅ <b>Все предупреждения с пользователя {} сняты!</b>", target_str);
-                let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
 
                 logger::log_moderation(
                     bot,
@@ -5737,12 +5738,12 @@ async fn execute_command(
                 )
                 .await;
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ Ответьте на сообщение нарушителя командой: <code>апекс разварн</code>").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Ответьте на сообщение нарушителя командой: <code>апекс разварн</code>").parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::Kick { reason } => {
             if !eff_perms.can_kick {
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     msg.chat.id,
                     "❌ <b>Отказ в доступе!</b>\nВаша роль не имеет права исключать (кикать) участников чата."
                 ).parse_mode(ParseMode::Html).await;
@@ -5755,7 +5756,7 @@ async fn execute_command(
                     "👢 <b>Пользователь {} исключен из чата!</b>\n📝 <b>Причина:</b> <i>{}</i>",
                     target_str, html_escape(&reason)
                 );
-                let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
 
                 logger::log_moderation(
                     bot,
@@ -5771,7 +5772,7 @@ async fn execute_command(
                 )
                 .await;
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ Ответьте на сообщение нарушителя командой: <code>апекс кик [причина]</code>").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Ответьте на сообщение нарушителя командой: <code>апекс кик [причина]</code>").parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::AddAdmin => {
@@ -5781,9 +5782,9 @@ async fn execute_command(
                     "👑 <b>Пользователь {} назначен администратором бота!</b>\nОн получил доступ к управлению модерацией без перезапуска.",
                     format_user(&target_user)
                 );
-                let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ Ответьте на сообщение пользователя или укажите его юзернейм: <code>апекс админ @username</code>").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Ответьте на сообщение пользователя или укажите его юзернейм: <code>апекс админ @username</code>").parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::RemoveAdmin => {
@@ -5791,12 +5792,12 @@ async fn execute_command(
                 let removed = db.remove_admin(target_user.id.0).await;
                 if removed {
                     let reply_text = format!("❌ <b>Пользователь {} снят с должности администратора бота.</b>", format_user(&target_user));
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
                 } else {
-                    let _ = bot.send_message(msg.chat.id, "⚠️ Пользователь не был администратором бота или является главным владельцем.").await;
+                    let _ = bot.send_message_auto(msg.chat.id, "⚠️ Пользователь не был администратором бота или является главным владельцем.").await;
                 }
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ Ответьте на сообщение пользователя: <code>апекс снятьадмина</code>").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Ответьте на сообщение пользователя: <code>апекс снятьадмина</code>").parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::AssignRole { role } => {
@@ -5804,7 +5805,7 @@ async fn execute_command(
             let my_roles = db.get_user_roles(from_user.id.0).await;
             let can_manage_roles = is_owner || my_roles.contains(&"Руководство".to_string()) || my_roles.contains(&"leadership".to_string());
             if !can_manage_roles {
-                let _ = bot.send_message(msg.chat.id, "⛔ Назначать роли могут только Создатель бота и Руководство!").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "⛔ Назначать роли могут только Создатель бота и Руководство!").parse_mode(ParseMode::Html).await;
                 return Ok(());
             }
 
@@ -5821,14 +5822,14 @@ async fn execute_command(
                             "{} <b>Пользователю {} успешно присвоена роль «{}»!</b>\nВсего активных ролей у участника: <b>{}/2</b>.",
                             badge, format_user(&target_user), role, count
                         );
-                        let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
                     }
                     Err(err) => {
-                        let _ = bot.send_message(msg.chat.id, format!("⚠️ <b>Ошибка:</b> {}", err)).parse_mode(ParseMode::Html).await;
+                        let _ = bot.send_message_auto(msg.chat.id, format!("⚠️ <b>Ошибка:</b> {}", err)).parse_mode(ParseMode::Html).await;
                     }
                 }
             } else {
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     msg.chat.id,
                     "ℹ️ <b>Формат команды:</b>\n• <code>апекс роль @user младший</code> (или <i>старший</i>, <i>главный</i>, <i>руководство</i>)\n• Или ответом на сообщение: <code>апекс роль старший</code>"
                 ).parse_mode(ParseMode::Html).await;
@@ -5839,7 +5840,7 @@ async fn execute_command(
             let my_roles = db.get_user_roles(from_user.id.0).await;
             let can_manage_roles = is_owner || my_roles.contains(&"Руководство".to_string()) || my_roles.contains(&"leadership".to_string());
             if !can_manage_roles {
-                let _ = bot.send_message(msg.chat.id, "⛔ Снимать роли могут только Создатель бота и Руководство!").parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, "⛔ Снимать роли могут только Создатель бота и Руководство!").parse_mode(ParseMode::Html).await;
                 return Ok(());
             }
 
@@ -5850,7 +5851,7 @@ async fn execute_command(
                         "❌ <b>С пользователя {} снята роль «{}».</b>",
                         format_user(&target_user), r
                     );
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
                 } else {
                     let roles = db.get_user_roles(target_user.id.0).await;
                     for r in roles {
@@ -5860,10 +5861,10 @@ async fn execute_command(
                         "❌ <b>С пользователя {} сняты все роли администрации.</b>",
                         format_user(&target_user)
                     );
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).await;
                 }
             } else {
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     msg.chat.id,
                     "ℹ️ <b>Формат команды:</b>\n• <code>апекс снятьроль @user [роль]</code>\n• Или ответом на сообщение: <code>апекс снятьроль</code>"
                 ).parse_mode(ParseMode::Html).await;
@@ -5879,7 +5880,7 @@ async fn execute_command(
                 } else {
                     "🟢 <b>Режим Антирейда выключен.</b> Вход в чат свободен."
                 };
-                let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::AiToggle => {
@@ -5889,7 +5890,7 @@ async fn execute_command(
                 } else {
                     "⏸️ <b>Фильтр чата выключен.</b>"
                 };
-                let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
             }
         }
         ActionType::Clown { target_username: _, target_id: _, duration_secs, remove } => {
@@ -5905,7 +5906,7 @@ async fn execute_command(
                 if remove {
                     db.remove_clown_mode(target_user.id.0).await;
                     let reply_text = format!("🤡 <b>Клоун-мод снят с {}!</b>", target_str);
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
                 } else {
                     let d_secs = if duration_secs > 0 { duration_secs } else { 1800 };
                     db.set_clown_mode(target_user.id.0, d_secs).await;
@@ -5914,10 +5915,10 @@ async fn execute_command(
                         "🤡 <b>Пользователю {} включен клоун-мод ({})!</b>\n<i>Все его сообщения будут клоунизироваться.</i>",
                         target_str, dur_str
                     );
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
                 }
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ <i>Укажите пользователя:</i> <code>апекс клоун 30м @user</code> (или <code>снятьклоуна</code> в ответ)").parse_mode(ParseMode::Html).disable_notification(true).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ <i>Укажите пользователя:</i> <code>апекс клоун 30м @user</code> (или <code>снятьклоуна</code> в ответ)").parse_mode(ParseMode::Html).disable_notification(true).await;
             }
         }
         ActionType::Polite { target_username: _, target_id: _, duration_secs, remove } => {
@@ -5933,7 +5934,7 @@ async fn execute_command(
                 if remove {
                     db.remove_polite_mode(target_user.id.0).await;
                     let reply_text = format!("🎩 <b>Дворянский стиль снят с {}!</b>", target_str);
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
                 } else {
                     let d_secs = if duration_secs > 0 { duration_secs } else { 1800 };
                     db.set_polite_mode(target_user.id.0, d_secs).await;
@@ -5942,10 +5943,10 @@ async fn execute_command(
                         "🎩 <b>Пользователю {} включен дворянский стиль ({})!</b>\n<i>Все его реплики переводятся в вежливый тон.</i>",
                         target_str, dur_str
                     );
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
                 }
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ <i>Укажите пользователя:</i> <code>апекс дворянин 30м @user</code> (или <code>снятьвежливость</code> в ответ)").parse_mode(ParseMode::Html).disable_notification(true).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ <i>Укажите пользователя:</i> <code>апекс дворянин 30м @user</code> (или <code>снятьвежливость</code> в ответ)").parse_mode(ParseMode::Html).disable_notification(true).await;
             }
         }
         ActionType::VoiceBan { target_username: _, target_id: _, duration_secs, remove } => {
@@ -5954,7 +5955,7 @@ async fn execute_command(
                 if remove {
                     db.remove_voice_ban(target_user.id.0).await;
                     let reply_text = format!("🗣 <b>Для {} разблокированы голосовые и кружки!</b>", target_str);
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
                 } else {
                     let d_secs = if duration_secs > 0 { duration_secs } else { 3600 };
                     db.set_voice_ban(target_user.id.0, d_secs).await;
@@ -5963,10 +5964,10 @@ async fn execute_command(
                         "🤐 <b>Для {} заблокированы голосовые и кружки ({})!</b>",
                         target_str, dur_str
                     );
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
                 }
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ <i>Укажите пользователя:</i> <code>апекс рот 1ч @user</code> (или <code>снятьрот</code> в ответ)").parse_mode(ParseMode::Html).disable_notification(true).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ <i>Укажите пользователя:</i> <code>апекс рот 1ч @user</code> (или <code>снятьрот</code> в ответ)").parse_mode(ParseMode::Html).disable_notification(true).await;
             }
         }
         ActionType::StickerBan { target_username: _, target_id: _, duration_secs, remove } => {
@@ -5975,7 +5976,7 @@ async fn execute_command(
                 if remove {
                     db.remove_sticker_ban(target_user.id.0).await;
                     let reply_text = format!("✨ <b>Для {} разблокированы стикеры и GIF!</b>", target_str);
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
                 } else {
                     let d_secs = if duration_secs > 0 { duration_secs } else { 7200 };
                     db.set_sticker_ban(target_user.id.0, d_secs).await;
@@ -5984,10 +5985,10 @@ async fn execute_command(
                         "🚫 <b>Для {} заблокированы стикеры и GIF ({})!</b>",
                         target_str, dur_str
                     );
-                    let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                    let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
                 }
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ <i>Укажите пользователя:</i> <code>апекс стикербан 2ч @user</code> (или <code>снятьстикербан</code> в ответ)").parse_mode(ParseMode::Html).disable_notification(true).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ <i>Укажите пользователя:</i> <code>апекс стикербан 2ч @user</code> (или <code>снятьстикербан</code> в ответ)").parse_mode(ParseMode::Html).disable_notification(true).await;
             }
         }
         ActionType::VoiceStop => {
@@ -5996,7 +5997,7 @@ async fn execute_command(
                 .send()
                 .await;
             db.clear_music_track(chat.id).await;
-            let _ = bot.send_message(msg.chat.id, "⏹ <b>Трансляция звука в голосовом чате остановлена!</b>")
+            let _ = bot.send_message_auto(msg.chat.id, "⏹ <b>Трансляция звука в голосовом чате остановлена!</b>")
                 .parse_mode(ParseMode::Html)
                 .disable_notification(true)
                 .await;
@@ -6007,9 +6008,9 @@ async fn execute_command(
                 let _ = bot.ban_chat_member(msg.chat.id, target_user.id).await;
                 let _ = bot.unban_chat_member(msg.chat.id, target_user.id).await;
                 let reply_text = format!("🔇 <b>{}</b> <i>отключен(а) от голосового чата.</i>", target_str);
-                let _ = bot.send_message(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                let _ = bot.send_message_auto(msg.chat.id, reply_text).parse_mode(ParseMode::Html).disable_notification(true).await;
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ <i>Ответьте на сообщение участника командой:</i> <code>апекс войскик</code>").parse_mode(ParseMode::Html).disable_notification(true).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ <i>Ответьте на сообщение участника командой:</i> <code>апекс войскик</code>").parse_mode(ParseMode::Html).disable_notification(true).await;
             }
         }
         ActionType::Dossier { .. } => {
@@ -6039,15 +6040,15 @@ async fn execute_command(
                     ─────────────────────────────",
                     target_str, target_user.id.0, seen_str, msg_count, trust_score, rank_str, warns, status_str
                 );
-                let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).disable_notification(true).await;
+                let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).disable_notification(true).await;
             } else {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ <i>Укажите пользователя:</i> <code>апекс досье @user</code> или ответьте на его сообщение.").parse_mode(ParseMode::Html).disable_notification(true).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ <i>Укажите пользователя:</i> <code>апекс досье @user</code> или ответьте на его сообщение.").parse_mode(ParseMode::Html).disable_notification(true).await;
             }
         }
         ActionType::PenalList => {
             let active_mutes = db.get_active_mutes(chat.id).await;
             if active_mutes.is_empty() {
-                let _ = bot.send_message(msg.chat.id, "📋 <b>Штрафбат пуст.</b> Нарушителей в муте нет.")
+                let _ = bot.send_message_auto(msg.chat.id, "📋 <b>Штрафбат пуст.</b> Нарушителей в муте нет.")
                     .parse_mode(ParseMode::Html)
                     .disable_notification(true)
                     .await;
@@ -6081,7 +6082,7 @@ async fn execute_command(
                     active_mutes.len(),
                     lines.join("\n")
                 );
-                let _ = bot.send_message(msg.chat.id, text)
+                let _ = bot.send_message_auto(msg.chat.id, text)
                     .parse_mode(ParseMode::Html)
                     .disable_notification(true)
                     .await;
@@ -6098,9 +6099,9 @@ async fn execute_command(
             let is_owner = is_owner_check(from_user.id.0, cfg, db).await;
             let is_admin = is_owner || is_group_admin_or_owner(bot, db, cfg, from_user.id.0, chat.id).await;
             if !is_admin {
-                let _ = bot.send_message(msg.chat.id, "⛔ Команда доступна только Администраторам!").parse_mode(ParseMode::Html).disable_notification(true).await;
+                let _ = bot.send_message_auto(msg.chat.id, "⛔ Команда доступна только Администраторам!").parse_mode(ParseMode::Html).disable_notification(true).await;
             } else if text.is_empty() {
-                let _ = bot.send_message(msg.chat.id, "ℹ️ <i>Формат:</i> <code>апекс анонс [время] [текст]</code>\n<i>Пример:</i> <code>апекс анонс 1ч Внимание! Сегодня в 20:00 стрим в войсе!</code>").parse_mode(ParseMode::Html).disable_notification(true).await;
+                let _ = bot.send_message_auto(msg.chat.id, "ℹ️ <i>Формат:</i> <code>апекс анонс [время] [текст]</code>\n<i>Пример:</i> <code>апекс анонс 1ч Внимание! Сегодня в 20:00 стрим в войсе!</code>").parse_mode(ParseMode::Html).disable_notification(true).await;
             } else {
                 let dur_str = format_duration(duration_secs);
                 let post_text = format!(
@@ -6110,8 +6111,8 @@ async fn execute_command(
                     html_escape(&text),
                     dur_str
                 );
-                if let Ok(sent) = bot.send_message(msg.chat.id, post_text).parse_mode(ParseMode::Html).await {
-                    let _ = bot.pin_chat_message(msg.chat.id, sent.id).await;
+                if let Ok(sent) = bot.send_message_auto(msg.chat.id, post_text).parse_mode(ParseMode::Html).await {
+                    crate::auto_delete::pin_and_protect(&bot, &db, msg.chat.id, sent.id).await;
                     db.add_timed_announcement(chat.id, sent.id.0, duration_secs).await;
                     let _ = bot.delete_message(msg.chat.id, msg.id).await;
                 }
@@ -6155,7 +6156,7 @@ pub async fn handle_captcha_command(
     let target = match target_user {
         Some(u) => u,
         None => {
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 msg.chat.id,
                 "ℹ️ <b>Укажите цель:</b> <code>апекс капча @username</code> или ответьте командой <code>капча</code> на сообщение участника."
             ).parse_mode(ParseMode::Html).await;
@@ -6164,12 +6165,12 @@ pub async fn handle_captcha_command(
     };
 
     if target.id == moderator.id {
-        let _ = bot.send_message(msg.chat.id, "❌ Вы не можете выдать капчу самому себе!").await;
+        let _ = bot.send_message_auto(msg.chat.id, "❌ Вы не можете выдать капчу самому себе!").await;
         return Ok(());
     }
 
     if db.is_holy_immune(target.id.0).await || is_owner_check(target.id.0, cfg, db).await {
-        let _ = bot.send_message(msg.chat.id, "👑 <b>[ОТКАЗАНО: ИММУНИТЕТ]</b> Пользователь защищен от проверок и наказаний!").parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, "👑 <b>[ОТКАЗАНО: ИММУНИТЕТ]</b> Пользователь защищен от проверок и наказаний!").parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
@@ -6217,7 +6218,7 @@ pub async fn handle_captcha_command(
     ];
     let kb = InlineKeyboardMarkup::new(vec![row, bypass_row]);
 
-    if let Ok(sent_msg) = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await {
+    if let Ok(sent_msg) = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await {
         let active = crate::db::ActiveCaptcha {
             chat_id,
             user_id: target_id,
@@ -6863,7 +6864,7 @@ async fn maybe_answer_with_ai_faq(
     {
         log::info!("AI FAQ answered user {} in chat {}", user_id, tg_chat_id.0);
         if let Ok(sent) = bot
-            .send_message(
+            .send_message_auto(
                 tg_chat_id,
                 format!(
                     "💡 <b>СПРАВКА APEX</b>\n\
@@ -7501,10 +7502,10 @@ pub async fn publish_multi_chat_announcement(
     };
 
     for &cid in chat_ids {
-        if let Ok(sent) = bot.send_message(ChatId(cid), &body).parse_mode(ParseMode::Html).await {
+        if let Ok(sent) = bot.send_message_auto(ChatId(cid), &body).parse_mode(ParseMode::Html).await {
             sent_ok += 1;
             if let Some(dur) = duration_secs {
-                let _ = bot.pin_chat_message(ChatId(cid), sent.id).await;
+                crate::auto_delete::pin_and_protect(&bot, &db, ChatId(cid), sent.id).await;
                 db.add_timed_announcement(cid, sent.id.0, dur).await;
             }
         }
@@ -7579,7 +7580,7 @@ pub async fn handle_sfx_command(
             • <code>crickets</code> — сверчки в неловкой тишине 🦗\n\
             • <code>respect</code> — миссия выполнена (GTA San Andreas) 🎖️\n\
             • <code>sad</code> — грустная скрипка 🎻";
-        let _ = bot.send_message(msg.chat.id, help).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, help).parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
@@ -7596,7 +7597,7 @@ pub async fn handle_sfx_command(
     match resp {
         Ok(r) => {
             if r.status().is_success() {
-                if let Ok(sent) = bot.send_message(msg.chat.id, format!("🔊 <b>Мем запущен в войс:</b> <code>{}</code> 🎶", clean_name)).parse_mode(ParseMode::Html).await {
+                if let Ok(sent) = bot.send_message_auto(msg.chat.id, format!("🔊 <b>Мем запущен в войс:</b> <code>{}</code> 🎶", clean_name)).parse_mode(ParseMode::Html).await {
                     let bot_c = bot.clone();
                     let cid = msg.chat.id;
                     let mid = sent.id;
@@ -7611,11 +7612,11 @@ pub async fn handle_sfx_command(
                 } else {
                     "Ошибка воспроизведения звука".to_string()
                 };
-                let _ = bot.send_message(msg.chat.id, format!("⚠️ <b>[SFX]</b> {}", err_msg)).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, format!("⚠️ <b>[SFX]</b> {}", err_msg)).parse_mode(ParseMode::Html).await;
             }
         }
         Err(e) => {
-            let _ = bot.send_message(msg.chat.id, format!("⚠️ Голосовой ассистент недоступен: {}", e)).await;
+            let _ = bot.send_message_auto(msg.chat.id, format!("⚠️ Голосовой ассистент недоступен: {}", e)).await;
         }
     }
     Ok(())
@@ -7670,7 +7671,7 @@ pub async fn handle_votemute_command(
     let tid = match resolved_tid {
         Some(id) => id,
         None => {
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 msg.chat.id,
                 "🗳️ <b>[ГОЛОСОВАНИЕ ЗА МУТ]</b>\n\n\
                 Укажите нарушителя:\n\
@@ -7683,12 +7684,12 @@ pub async fn handle_votemute_command(
     };
 
     if tid == from_user.id.0 {
-        let _ = bot.send_message(msg.chat.id, "😅 Нельзя начать голосование за мут самого себя!").await;
+        let _ = bot.send_message_auto(msg.chat.id, "😅 Нельзя начать голосование за мут самого себя!").await;
         return Ok(());
     }
 
     if tid == bot.get_me().await.map(|m| m.id.0).unwrap_or(0) {
-        let _ = bot.send_message(msg.chat.id, "🤖 Меня замутить голосованием не получится, я тут слежу за порядком!").await;
+        let _ = bot.send_message_auto(msg.chat.id, "🤖 Меня замутить голосованием не получится, я тут слежу за порядком!").await;
         return Ok(());
     }
 
@@ -7712,7 +7713,7 @@ pub async fn handle_votemute_command(
         InlineKeyboardButton::callback("👎 Против (0)", format!("vm_against_{}_{}", tid, chat_id)),
     ]]);
 
-    if let Ok(sent) = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await {
+    if let Ok(sent) = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(kb).await {
         db.init_votemute(chat_id, tid, &tname, from_user.id.0, sent.id.0).await;
     }
 
@@ -7733,7 +7734,7 @@ pub async fn handle_quote_command(
         let quote_text = reply.text().or_else(|| reply.caption()).unwrap_or("").trim().to_string();
 
         if quote_text.is_empty() {
-            let _ = bot.send_message(msg.chat.id, "⚠️ Можно цитировать только сообщения с текстом!").await;
+            let _ = bot.send_message_auto(msg.chat.id, "⚠️ Можно цитировать только сообщения с текстом!").await;
             return Ok(());
         }
 
@@ -7749,9 +7750,9 @@ pub async fn handle_quote_command(
             html_escape(&quote_text),
             html_escape(&author_name)
         );
-        let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).await;
     } else {
-        let _ = bot.send_message(
+        let _ = bot.send_message_auto(
             msg.chat.id,
             "ℹ️ Ответьте на чьё-то смешное или эпичное сообщение командой <code>/q</code> или <code>апекс цитата</code>, чтобы сохранить его!"
         ).parse_mode(ParseMode::Html).await;
@@ -7776,9 +7777,9 @@ pub async fn handle_random_quote_command(
             html_escape(&q.author_name),
             q.saved_by
         );
-        let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).await;
     } else {
-        let _ = bot.send_message(
+        let _ = bot.send_message_auto(
             msg.chat.id,
             "📜 В золотом фонде группы пока пусто! Ответьте на чьё-то сообщение командой <code>/q</code>, чтобы увековечить первую цитату."
         ).parse_mode(ParseMode::Html).await;
@@ -7801,7 +7802,7 @@ pub async fn handle_bonus_command(
                 <i>Заходите снова завтра за новой порцией монет! ✨</i>",
                 new_bal
             );
-            let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).await;
         }
         Err(rem) => {
             let h = rem / 3600;
@@ -7811,7 +7812,7 @@ pub async fn handle_bonus_command(
                 Следующая награда будет доступна через: <b>{} ч. {} мин.</b>",
                 h, m
             );
-            let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).await;
         }
     }
     Ok(())
@@ -7846,7 +7847,7 @@ pub async fn handle_balance_command(
         vip_str,
         bal
     );
-    let _ = bot.send_message(msg.chat.id, resp).parse_mode(ParseMode::Html).await;
+    let _ = bot.send_message_auto(msg.chat.id, resp).parse_mode(ParseMode::Html).await;
     Ok(())
 }
 
@@ -7858,12 +7859,12 @@ pub async fn handle_casino_command(
     bet: i64,
 ) -> ResponseResult<()> {
     if bet <= 0 {
-        let _ = bot.send_message(msg.chat.id, "⚠️ Ставка должна быть больше 0! Пример: <code>/casino 50</code>").parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, "⚠️ Ставка должна быть больше 0! Пример: <code>/casino 50</code>").parse_mode(ParseMode::Html).await;
         return Ok(());
     }
     let cur_bal = db.get_balance(from_user.id.0).await;
     if cur_bal < bet {
-        let _ = bot.send_message(
+        let _ = bot.send_message_auto(
             msg.chat.id,
             format!("❌ <b>Недостаточно средств!</b>\nУ вас: <b>{} 🪙</b>, а ставка: <b>{} 🪙</b>.\nВозьмите <code>/bonus</code>!", cur_bal, bet)
         ).parse_mode(ParseMode::Html).await;
@@ -7899,7 +7900,7 @@ pub async fn handle_casino_command(
                 format_user(from_user), roll, win, new_bal
             )
         };
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
     } else {
         let new_bal = db.add_balance(from_user.id.0, -bet).await;
         let text = format!(
@@ -7910,7 +7911,7 @@ pub async fn handle_casino_command(
             💰 <b>Остаток:</b> <b>{} 🪙</b>",
             format_user(from_user), roll, bet, new_bal
         );
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
     }
     Ok(())
 }
@@ -7925,7 +7926,7 @@ pub async fn handle_transfer_command(
     amount: i64,
 ) -> ResponseResult<()> {
     if amount <= 0 {
-        let _ = bot.send_message(
+        let _ = bot.send_message_auto(
             msg.chat.id,
             "⚠️ <b>[ПЕРЕВОД КОИНОВ]</b>\n\nУкажите сумму больше 0:\n<code>/transfer @user 50</code>"
         ).parse_mode(ParseMode::Html).await;
@@ -7950,7 +7951,7 @@ pub async fn handle_transfer_command(
     let tid = match resolved_tid {
         Some(id) => id,
         None => {
-            let _ = bot.send_message(
+            let _ = bot.send_message_auto(
                 msg.chat.id,
                 "⚠️ Укажите получателя через @username или ответом на сообщение:\n<code>/transfer @username 50</code>"
             ).parse_mode(ParseMode::Html).await;
@@ -7959,13 +7960,13 @@ pub async fn handle_transfer_command(
     };
 
     if tid == from_user.id.0 {
-        let _ = bot.send_message(msg.chat.id, "😅 Нельзя переводить коины самому себе!").await;
+        let _ = bot.send_message_auto(msg.chat.id, "😅 Нельзя переводить коины самому себе!").await;
         return Ok(());
     }
 
     let sender_bal = db.get_balance(from_user.id.0).await;
     if sender_bal < amount {
-        let _ = bot.send_message(
+        let _ = bot.send_message_auto(
             msg.chat.id,
             format!("❌ <b>Недостаточно коинов для перевода!</b>\nУ вас: <b>{} 🪙</b>, а сумма: <b>{} 🪙</b>.", sender_bal, amount)
         ).parse_mode(ParseMode::Html).await;
@@ -7983,7 +7984,7 @@ pub async fn handle_transfer_command(
         ✨ <i>Монеты успешно зачислены!</i>",
         format_user(from_user), tid, tid, amount
     );
-    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
     Ok(())
 }
 
@@ -7996,26 +7997,26 @@ pub async fn handle_setlog_command(
     channel_id: Option<i64>,
 ) -> ResponseResult<()> {
     if !is_owner_check(from_user.id.0, cfg, db).await {
-        let _ = bot.send_message(msg.chat.id, "⛔ Настройка лог-канала доступна только Главному Владельцу сети!").await;
+        let _ = bot.send_message_auto(msg.chat.id, "⛔ Настройка лог-канала доступна только Главному Владельцу сети!").await;
         return Ok(());
     }
 
     if let Some(cid) = channel_id {
         db.set_log_channel(cid).await;
-        let test_res = bot.send_message(
+        let test_res = bot.send_message_auto(
             teloxide::types::ChatId(cid),
             "📋 <b>[СИСТЕМА ЛОГИРОВАНИЯ АПЕКС АКТИВИРОВАНА]</b>\n\nВсе действия модерации (муты, баны, кики, варны, очистки) будут автоматически отправляться в этот канал."
         ).parse_mode(ParseMode::Html).await;
 
         match test_res {
             Ok(_) => {
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     msg.chat.id,
                     format!("✅ <b>Лог-канал успешно привязан!</b>\n🆔 ID канала: <code>{}</code>\nТестовое сервисное сообщение отправлено в канал.", cid)
                 ).parse_mode(ParseMode::Html).await;
             }
             Err(e) => {
-                let _ = bot.send_message(
+                let _ = bot.send_message_auto(
                     msg.chat.id,
                     format!(
                         "⚠️ <b>Канал сохранен (<code>{}</code>), но бот не смог отправить тестовое сообщение!</b>\n\n\
@@ -8028,7 +8029,7 @@ pub async fn handle_setlog_command(
         }
     } else {
         let current = db.get_log_channel(cfg.log_channel_id).await;
-        let _ = bot.send_message(
+        let _ = bot.send_message_auto(
             msg.chat.id,
             format!(
                 "📋 <b>[ЛОГ-КАНАЛ МОДЕРАЦИИ]</b>\n\n\
@@ -8171,7 +8172,7 @@ pub async fn handle_online_admins_cmd(
         InlineKeyboardButton::callback("❌ Закрыть панель", format!("close_panel_{}", from_uid)),
     ]]);
 
-    if let Ok(sent) = bot.send_message(chat_id, panel_text)
+    if let Ok(sent) = bot.send_message_auto(chat_id, panel_text)
         .parse_mode(ParseMode::Html)
         .reply_markup(kb)
         .disable_notification(true)
@@ -8296,7 +8297,7 @@ pub async fn handle_shop_cmd(
     let text = render_shop_main_text(coins);
     let kb = build_shop_keyboard(msg.chat.id.0, "main");
 
-    if let Ok(sent) = bot.send_message(msg.chat.id, text)
+    if let Ok(sent) = bot.send_message_auto(msg.chat.id, text)
         .parse_mode(ParseMode::Html)
         .reply_markup(kb)
         .disable_notification(true)
@@ -8362,7 +8363,7 @@ pub async fn handle_immunity_check_cmd(
         ),
     };
 
-    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
     Ok(())
 }
 
@@ -8377,7 +8378,7 @@ pub async fn handle_immunity_set_cmd(
     duration_secs: i64,
 ) -> ResponseResult<()> {
     if !is_lead_or_owner(from_user.id.0, cfg, db).await {
-        let _ = bot.send_message(
+        let _ = bot.send_message_auto(
             msg.chat.id,
             "⛔ <b>Отказ!</b> Назначать статус 👑 «Неприкасаемый» имеет право только Создатель или Главный администратор!"
         ).parse_mode(ParseMode::Html).await;
@@ -8388,7 +8389,7 @@ pub async fn handle_immunity_set_cmd(
         if let Some(u) = reply.from.as_ref() {
             (u.id.0, format_user(u))
         } else {
-            let _ = bot.send_message(msg.chat.id, "⚠️ Укажите пользователя через reply или @username!").await;
+            let _ = bot.send_message_auto(msg.chat.id, "⚠️ Укажите пользователя через reply или @username!").await;
             return Ok(());
         }
     } else if let Some(id) = target_id {
@@ -8398,11 +8399,11 @@ pub async fn handle_immunity_set_cmd(
         if let Some(uid) = db.get_user_id_by_username(&clean).await {
             (uid, format!("@{}", clean))
         } else {
-            let _ = bot.send_message(msg.chat.id, format!("⚠️ Пользователь @{} не найден в базе данных.", clean)).await;
+            let _ = bot.send_message_auto(msg.chat.id, format!("⚠️ Пользователь @{} не найден в базе данных.", clean)).await;
             return Ok(());
         }
     } else {
-        let _ = bot.send_message(msg.chat.id, "⚠️ Укажите пользователя: <code>!неприкасаемый @user [7d/30d/навсегда]</code>").parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, "⚠️ Укажите пользователя: <code>!неприкасаемый @user [7d/30d/навсегда]</code>").parse_mode(ParseMode::Html).await;
         return Ok(());
     };
 
@@ -8422,7 +8423,7 @@ pub async fn handle_immunity_set_cmd(
         format_user(from_user), target_name, dur_text
     );
 
-    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
     Ok(())
 }
 
@@ -8436,7 +8437,7 @@ pub async fn handle_immunity_remove_cmd(
     target_id: Option<u64>,
 ) -> ResponseResult<()> {
     if !is_lead_or_owner(from_user.id.0, cfg, db).await {
-        let _ = bot.send_message(
+        let _ = bot.send_message_auto(
             msg.chat.id,
             "⛔ <b>Отказ!</b> Снимать статус 👑 «Неприкасаемый» имеет право только Создатель или Главный администратор!"
         ).parse_mode(ParseMode::Html).await;
@@ -8447,7 +8448,7 @@ pub async fn handle_immunity_remove_cmd(
         if let Some(u) = reply.from.as_ref() {
             (u.id.0, format_user(u))
         } else {
-            let _ = bot.send_message(msg.chat.id, "⚠️ Укажите пользователя через reply или @username!").await;
+            let _ = bot.send_message_auto(msg.chat.id, "⚠️ Укажите пользователя через reply или @username!").await;
             return Ok(());
         }
     } else if let Some(id) = target_id {
@@ -8457,11 +8458,11 @@ pub async fn handle_immunity_remove_cmd(
         if let Some(uid) = db.get_user_id_by_username(&clean).await {
             (uid, format!("@{}", clean))
         } else {
-            let _ = bot.send_message(msg.chat.id, format!("⚠️ Пользователь @{} не найден в базе данных.", clean)).await;
+            let _ = bot.send_message_auto(msg.chat.id, format!("⚠️ Пользователь @{} не найден в базе данных.", clean)).await;
             return Ok(());
         }
     } else {
-        let _ = bot.send_message(msg.chat.id, "⚠️ Укажите пользователя: <code>!снять_неприкасаемый @user</code>").parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, "⚠️ Укажите пользователя: <code>!снять_неприкасаемый @user</code>").parse_mode(ParseMode::Html).await;
         return Ok(());
     };
 
@@ -8477,7 +8478,7 @@ pub async fn handle_immunity_remove_cmd(
         format!("ℹ️ У пользователя {} не было активного статуса «Неприкасаемый».", target_name)
     };
 
-    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
     Ok(())
 }
 
@@ -8512,7 +8513,7 @@ pub async fn handle_successful_payment(
             <i>Да пребудет с вами священный статус!</i>",
             user_link
         );
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
@@ -8526,7 +8527,7 @@ pub async fn handle_successful_payment(
             <i>Наказать вас может только Владелец группы или Главный администратор!</i>",
             user_link
         );
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
@@ -8539,7 +8540,7 @@ pub async fn handle_successful_payment(
             <i>Поздравляем с вступлением в высшую касту чата!</i>",
             user_link
         );
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
@@ -8552,7 +8553,7 @@ pub async fn handle_successful_payment(
             Право голоса полностью восстановлено.",
             user_link
         );
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
@@ -8564,7 +8565,7 @@ pub async fn handle_successful_payment(
             Блокировка с аккаунта снята.",
             user_link
         );
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
@@ -8577,8 +8578,8 @@ pub async fn handle_successful_payment(
                     <i>Ссылка действует строго на 1 вход и сгорит сразу после использования.</i>",
                     link.invite_link
                 );
-                let _ = bot.send_message(user.id, &text).parse_mode(ParseMode::Html).await;
-                let _ = bot.send_message(msg.chat.id, format!("🔗 Одноразовая инвайт-ссылка отправлена пользователю {} в личные сообщения!", user_link)).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(user.id, &text).parse_mode(ParseMode::Html).await;
+                let _ = bot.send_message_auto(msg.chat.id, format!("🔗 Одноразовая инвайт-ссылка отправлена пользователю {} в личные сообщения!", user_link)).parse_mode(ParseMode::Html).await;
             }
             Err(e) => {
                 log::error!("Failed to create invite link: {:?}", e);
@@ -8762,7 +8763,7 @@ pub async fn handle_group_edited_message(
             "⚠️ <b>Отредактированное сообщение от {} удалено!</b>\n<i>Причина:</i> {}",
             user_str, html_escape(&reason)
         );
-        if let Ok(sent_warn) = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
+        if let Ok(sent_warn) = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
             let bot_c = bot.clone();
             let cid = msg.chat.id;
             let mid = sent_warn.id;

@@ -8,6 +8,7 @@ use rand::seq::SliceRandom;
 use rand::Rng;
 use std::sync::LazyLock;
 use teloxide::prelude::*;
+use crate::auto_delete::AutoDeleteSendExt;
 use teloxide::types::{
     CallbackQuery, ChatId, ChatMemberKind, ChatPermissions, InlineKeyboardButton,
     InlineKeyboardMarkup, MessageId, ParseMode, UserId,
@@ -190,7 +191,7 @@ pub async fn send_shop_panel(
     user_id: u64,
 ) -> Option<teloxide::types::Message> {
     let (text, keyboard) = shop_state(db, user_id).await;
-    bot.send_message(ChatId(chat_id), text)
+    bot.send_message_auto(ChatId(chat_id), text)
         .parse_mode(ParseMode::Html)
         .reply_markup(keyboard)
         .disable_notification(true)

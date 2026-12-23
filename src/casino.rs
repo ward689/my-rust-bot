@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::Duration;
 use teloxide::prelude::*;
+use crate::auto_delete::AutoDeleteSendExt;
 use teloxide::types::{
     CallbackQuery, ChatId, InlineKeyboardButton, InlineKeyboardMarkup, MessageId, ParseMode,
 };
@@ -332,7 +333,7 @@ pub async fn open_lobby(
     user_id: u64,
 ) -> ResponseResult<()> {
     let (text, keyboard) = lobby_view(db, user_id).await;
-    bot.send_message(ChatId(chat_id), text)
+    bot.send_message_auto(ChatId(chat_id), text)
         .parse_mode(ParseMode::Html)
         .reply_markup(keyboard)
         .disable_notification(true)

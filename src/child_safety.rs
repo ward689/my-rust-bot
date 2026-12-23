@@ -6,6 +6,7 @@ use crate::config::Config;
 use crate::db::{Database, SevereModerationCase};
 use chrono::Utc;
 use teloxide::prelude::*;
+use crate::auto_delete::AutoDeleteSendExt;
 use teloxide::types::{
     CallbackQuery, ChatId, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup,
     MessageId, ParseMode, UserId,
@@ -218,7 +219,7 @@ pub async fn handle_callback(
             )],
         ]);
         let dm_sent = bot
-            .send_message(ChatId(user_id as i64), text)
+            .send_message_auto(ChatId(user_id as i64), text)
             .parse_mode(ParseMode::Html)
             .reply_markup(kb)
             .await

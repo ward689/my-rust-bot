@@ -1,6 +1,7 @@
 use crate::db::{Database, SnakeGame};
 use rand::Rng;
 use teloxide::prelude::*;
+use crate::auto_delete::AutoDeleteSendExt;
 use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, Message, ParseMode, UserId};
 
 pub async fn handle_game_cmd(
@@ -46,7 +47,7 @@ pub async fn start_snake_game_in_chat(bot: &Bot, chat_id: teloxide::types::ChatI
     let keyboard = get_snake_keyboard();
 
     let sent = bot
-        .send_message(chat_id, board)
+        .send_message_auto(chat_id, board)
         .parse_mode(ParseMode::Html)
         .reply_markup(keyboard)
         .await?;
@@ -143,13 +144,13 @@ pub async fn handle_war_cmd(
     let target = match target_user {
         Some(t) => t,
         None => {
-            let _ = bot.send_message(msg.chat.id, "⚔️ Чтобы объявить войну, ответьте на сообщение врага командой <code>/war</code> или укажите <code>/war @username</code>!").parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, "⚔️ Чтобы объявить войну, ответьте на сообщение врага командой <code>/war</code> или укажите <code>/war @username</code>!").parse_mode(ParseMode::Html).await;
             return Ok(());
         }
     };
 
     if target.id == attacker.id {
-        let _ = bot.send_message(msg.chat.id, "🤡 Вы не можете объявить войну самому себе, шизофрения до добра не доведет.").await;
+        let _ = bot.send_message_auto(msg.chat.id, "🤡 Вы не можете объявить войну самому себе, шизофрения до добра не доведет.").await;
         return Ok(());
     }
 
@@ -194,7 +195,7 @@ pub async fn handle_war_cmd(
         )
     };
 
-    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
     Ok(())
 }
 
@@ -212,7 +213,7 @@ pub async fn handle_marry_cmd(
 
     if let Some(existing) = db.get_marriage(proposer.id.0).await {
         let text = format!("💍 Вы уже состоите в законном браке с <b>{}</b>! Сначала оформите развод командой <code>/divorce</code>.", existing.spouse_name);
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
@@ -236,19 +237,19 @@ pub async fn handle_marry_cmd(
     let target = match target_user {
         Some(t) => t,
         None => {
-            let _ = bot.send_message(msg.chat.id, "💒 Чтобы сделать предложение, ответьте на сообщение второй половинки командой <code>/merry</code>!").parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, "💒 Чтобы сделать предложение, ответьте на сообщение второй половинки командой <code>/merry</code>!").parse_mode(ParseMode::Html).await;
             return Ok(());
         }
     };
 
     if target.id == proposer.id {
-        let _ = bot.send_message(msg.chat.id, "💔 Любить себя — это здорово, но жениться на себе в Telegram нельзя.").await;
+        let _ = bot.send_message_auto(msg.chat.id, "💔 Любить себя — это здорово, но жениться на себе в Telegram нельзя.").await;
         return Ok(());
     }
 
     if let Some(existing) = db.get_marriage(target.id.0).await {
         let text = format!("💔 Увы, {} уже состоит в браке с <b>{}</b>!", format_user_link(&target), existing.spouse_name);
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
         return Ok(());
     }
 
@@ -268,7 +269,7 @@ pub async fn handle_marry_cmd(
         InlineKeyboardButton::callback("💔 Отказ", format!("marry_decline_{}", target.id.0)),
     ]]);
 
-    let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await;
+    let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).reply_markup(keyboard).await;
     Ok(())
 }
 
@@ -280,9 +281,9 @@ pub async fn handle_divorce_cmd(bot: &Bot, msg: &Message, db: &Database) -> Resp
 
     if let Some(_ex_spouse) = db.divorce(user.id.0).await {
         let text = format!("💔 <b>БРАК РАСТОРГНУТ!</b>\n{} теперь свободен(на). Половина имущества ушла боту в фонд модерации.", format_user_link(user));
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
     } else {
-        let _ = bot.send_message(msg.chat.id, "ℹ️ Вы не состоите в браке.").await;
+        let _ = bot.send_message_auto(msg.chat.id, "ℹ️ Вы не состоите в браке.").await;
     }
 
     Ok(())
@@ -343,7 +344,7 @@ pub async fn handle_glass_cmd(
                 🪞 Зеркало бессильно против высшей защиты.",
                 target_name
             );
-            let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+            let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
             return Ok(());
         }
         db.set_glass_mode(uid, 60).await;
@@ -355,7 +356,7 @@ pub async fn handle_glass_cmd(
             <i>Ровно через 60 секунд зеркало автоматически отключится.</i>",
             target_name
         );
-        let _ = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).await;
 
         let bot_c = bot.clone();
         let db_c = db.clone();
@@ -364,13 +365,13 @@ pub async fn handle_glass_cmd(
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             db_c.remove_glass_mode(uid).await;
-            let _ = bot_c.send_message(
+            let _ = bot_c.send_message_auto(
                 cid,
                 format!("🪞 <b>[РЕЖИМ ЗЕРКАЛА ЗАВЕРШЕН]</b>\n1 минута истекла. Троллинг {} завершен, зеркало снято!", t_name),
             ).parse_mode(ParseMode::Html).await;
         });
     } else {
-        let _ = bot.send_message(msg.chat.id, "⚠️ Пользователь не найден. Укажите @username или ответьте на его сообщение командой <code>/glass</code>.").parse_mode(ParseMode::Html).await;
+        let _ = bot.send_message_auto(msg.chat.id, "⚠️ Пользователь не найден. Укажите @username или ответьте на его сообщение командой <code>/glass</code>.").parse_mode(ParseMode::Html).await;
     }
 
     Ok(())
@@ -416,7 +417,7 @@ pub async fn handle_snowball_cmd(
     // Check 30s anti-spam cooldown
     if let Err(remaining) = db.check_and_update_cooldown(caller_id, "snowball", 30).await {
         let warn = format!("⏳ <b>Перезарядка!</b> Снежок можно кинуть раз в 30 секунд. Подождите ещё {} сек.", remaining);
-        if let Ok(sent_warn) = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
+        if let Ok(sent_warn) = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
             let bot_c = bot.clone();
             let cid = msg.chat.id;
             let mid1 = msg.id;
@@ -467,7 +468,7 @@ pub async fn handle_snowball_cmd(
         Some(t) => t,
         None => {
             let warn = "🎯 <b>Укажите жертву для снежка!</b>\nОтветьте на сообщение участника или укажите: <code>апекс снежок @username</code>";
-            if let Ok(sent) = bot.send_message(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
+            if let Ok(sent) = bot.send_message_auto(msg.chat.id, warn).parse_mode(ParseMode::Html).disable_notification(true).await {
                 let bot_c = bot.clone();
                 let cid = msg.chat.id;
                 let mid1 = msg.id;
@@ -484,7 +485,7 @@ pub async fn handle_snowball_cmd(
 
     if target_user.id.0 == caller_id {
         let self_throw = "🤦‍♂️ Вы слепили снежок, замахнулись и уронили его себе за шиворот! Морозно...";
-        if let Ok(sent) = bot.send_message(msg.chat.id, self_throw).parse_mode(ParseMode::Html).disable_notification(true).await {
+        if let Ok(sent) = bot.send_message_auto(msg.chat.id, self_throw).parse_mode(ParseMode::Html).disable_notification(true).await {
             let bot_c = bot.clone();
             let cid = msg.chat.id;
             let mid1 = msg.id;
@@ -506,7 +507,7 @@ pub async fn handle_snowball_cmd(
             "🛡️ {} запустил снежок в {}, но у цели активен <b>статус «Неприкасаемый» / Снежный щит</b>! ❄️\nСнежок бессильно разбился о сияющий купол.",
             caller_str, target_str
         );
-        if let Ok(sent) = bot.send_message(msg.chat.id, shield_text).parse_mode(ParseMode::Html).disable_notification(true).await {
+        if let Ok(sent) = bot.send_message_auto(msg.chat.id, shield_text).parse_mode(ParseMode::Html).disable_notification(true).await {
             let bot_c = bot.clone();
             let cid = msg.chat.id;
             let mid1 = msg.id;
@@ -549,7 +550,7 @@ pub async fn handle_snowball_cmd(
         )
     };
 
-    if let Ok(sent) = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).disable_notification(true).await {
+    if let Ok(sent) = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).disable_notification(true).await {
         let bot_c = bot.clone();
         let cid = msg.chat.id;
         let mid_user = msg.id;
@@ -583,7 +584,7 @@ pub async fn handle_snowtop_cmd(bot: &Bot, msg: &Message, db: &Database) -> Resp
     }
     text.push_str("─────────────────────────────\n<i>Кинуть снежок: <code>апекс снежок @user</code></i>");
 
-    if let Ok(sent) = bot.send_message(msg.chat.id, text).parse_mode(ParseMode::Html).disable_notification(true).await {
+    if let Ok(sent) = bot.send_message_auto(msg.chat.id, text).parse_mode(ParseMode::Html).disable_notification(true).await {
         let bot_c = bot.clone();
         let cid = msg.chat.id;
         let mid1 = msg.id;

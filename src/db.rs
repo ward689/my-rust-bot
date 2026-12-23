@@ -1260,6 +1260,28 @@ impl Database {
         self.save().await;
     }
 
+    /// Снимает все предупреждения в указанном чате. Возвращает число записей.
+    pub async fn reset_all_warns(&self, chat_id: i64) -> usize {
+        let suffix = format!("_{}", chat_id);
+        let removed = {
+            let mut guard = self.data.write().await;
+            let keys: Vec<String> = guard
+                .warns
+                .keys()
+                .filter(|key| key.ends_with(&suffix))
+                .cloned()
+                .collect();
+            for key in &keys {
+                guard.warns.remove(key);
+            }
+            keys.len()
+        };
+        if removed > 0 {
+            self.save().await;
+        }
+        removed
+    }
+
     pub async fn remove_one_warn(&self, user_id: u64, chat_id: i64) -> Option<u32> {
         let key = format!("{}_{}", user_id, chat_id);
         let rem = {
@@ -1521,6 +1543,20 @@ impl Database {
         removed
     }
 
+    /// Клоун-мод хранится глобально по user_id — снимаем его у всех пользователей.
+    pub async fn clear_all_clown_modes(&self) -> usize {
+        let removed = {
+            let mut guard = self.data.write().await;
+            let count = guard.clown_mode.len();
+            guard.clown_mode.clear();
+            count
+        };
+        if removed > 0 {
+            self.save().await;
+        }
+        removed
+    }
+
     pub async fn is_clown_mode_active(&self, user_id: u64) -> bool {
         let now = chrono::Utc::now().timestamp();
         let mut guard = self.data.write().await;
@@ -1553,6 +1589,19 @@ impl Database {
         removed
     }
 
+    pub async fn clear_all_voice_bans(&self) -> usize {
+        let removed = {
+            let mut guard = self.data.write().await;
+            let count = guard.voice_ban.len();
+            guard.voice_ban.clear();
+            count
+        };
+        if removed > 0 {
+            self.save().await;
+        }
+        removed
+    }
+
     pub async fn is_voice_ban_active(&self, user_id: u64) -> bool {
         let now = chrono::Utc::now().timestamp();
         let mut guard = self.data.write().await;
@@ -1582,6 +1631,19 @@ impl Database {
         let removed = guard.sticker_ban.remove(&user_id).is_some();
         drop(guard);
         self.save().await;
+        removed
+    }
+
+    pub async fn clear_all_sticker_bans(&self) -> usize {
+        let removed = {
+            let mut guard = self.data.write().await;
+            let count = guard.sticker_ban.len();
+            guard.sticker_ban.clear();
+            count
+        };
+        if removed > 0 {
+            self.save().await;
+        }
         removed
     }
 
@@ -1900,6 +1962,28 @@ impl Database {
             }
         }
         res
+    }
+
+    /// Удаляет незавершённые голосования за мут в указанном чате.
+    pub async fn clear_chat_votemutes(&self, chat_id: i64) -> usize {
+        let prefix = format!("{}_", chat_id);
+        let removed = {
+            let mut guard = self.data.write().await;
+            let keys: Vec<String> = guard
+                .votemutes
+                .keys()
+                .filter(|key| key.starts_with(&prefix))
+                .cloned()
+                .collect();
+            for key in &keys {
+                guard.votemutes.remove(key);
+            }
+            keys.len()
+        };
+        if removed > 0 {
+            self.save().await;
+        }
+        removed
     }
 
     // Admin Panel Tabs ("actions" | "modules" | "mutes")
@@ -3266,6 +3350,24 @@ impl Database {
         };
         self.save().await;
         val
+    }
+
+    /// Принудительно снимает локдаун. Возвращает true, если он был активен.
+    pub async fn clear_chat_lockdown(&self, chat_id: i64) -> bool {
+        let was_active = {
+            let mut d = self.data.write().await;
+            if let Some(chat) = d.chats.get_mut(&chat_id) {
+                let was = chat.lockdown;
+                chat.lockdown = false;
+                was
+            } else {
+                false
+            }
+        };
+        if was_active {
+            self.save().await;
+        }
+        was_active
     }
 
     pub async fn get_all_ai_feedback_examples(&self) -> Vec<AiFeedbackExample> {

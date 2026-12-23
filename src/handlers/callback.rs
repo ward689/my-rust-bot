@@ -152,6 +152,31 @@ fn admin_confirm_spec(action: &str) -> Option<(&'static str, &'static str, &'sta
             "Откроется расширенный пульт управления чатом. Если сессия ещё не подтверждена, понадобится мастер-пароль.",
             "⚡ Да, войти в GOD MODE",
         )),
+        "massclown" => Some((
+            "😈 <b>Снять всех клоунов?</b>",
+            "Будут сняты активные клоун-моды у всех пользователей во всех чатах — клоун-мод в боте общий для всех чатов.",
+            "😈 Да, снять всех",
+        )),
+        "massmutes" => Some((
+            "🔊 <b>Размутить всех в этом чате?</b>",
+            "Бот снимет все активные муты из базы и попробует вернуть участникам право писать в этом чате. Заморозка чата и локдаун при этом не снимаются.",
+            "🔊 Да, размутить всех",
+        )),
+        "masswarns" => Some((
+            "⚠️ <b>Снять все варны в этом чате?</b>",
+            "Все предупреждения в этом чате будут удалены. Это действие необратимо.",
+            "⚠️ Да, снять все варны",
+        )),
+        "massunfreeze" => Some((
+            "🔥 <b>Разморозить чат и снять локдаун?</b>",
+            "Бот вернёт участникам право писать и отключит локдаун в этом чате.",
+            "🔥 Да, снять ограничения",
+        )),
+        "massreset" => Some((
+            "🧹 <b>Полный сброс всех наказаний?</b>",
+            "В этом чате: снять муты и вернуть право писать, удалить варны, незавершённые голосования, снять локдаун и заморозку, выключить голосовой мьют. Глобально: снять всех клоунов, войс- и стикер-баны. Это необратимо.",
+            "🧹 Да, сбросить всё",
+        )),
         _ => None,
     }
 }
@@ -162,6 +187,11 @@ fn admin_confirm_callback(action: &str, cid: i64) -> Option<String> {
         "lockdown" => Some(format!("admin_toggle_lockdown_{}", cid)),
         "captcha" => Some(format!("admin_act_captcha_{}", cid)),
         "godmode" => Some(format!("admin_act_godmode_{}", cid)),
+        "massclown" => Some(format!("admin_mass_clear_clowns_{}", cid)),
+        "massmutes" => Some(format!("admin_mass_unmute_all_{}", cid)),
+        "masswarns" => Some(format!("admin_mass_reset_warns_{}", cid)),
+        "massunfreeze" => Some(format!("admin_mass_unfreeze_{}", cid)),
+        "massreset" => Some(format!("admin_mass_reset_all_{}", cid)),
         _ => None,
     }
 }
@@ -199,6 +229,13 @@ async fn start_admin_economy_flow(
         .send_message(teloxide::types::ChatId(user_id as i64), prompt)
         .parse_mode(ParseMode::Html)
         .await;
+}
+
+fn default_member_permissions() -> teloxide::types::ChatPermissions {
+    teloxide::types::ChatPermissions::SEND_MESSAGES
+        | teloxide::types::ChatPermissions::SEND_MEDIA_MESSAGES
+        | teloxide::types::ChatPermissions::SEND_OTHER_MESSAGES
+        | teloxide::types::ChatPermissions::ADD_WEB_PAGE_PREVIEWS
 }
 
 pub async fn handle_callback_query(
@@ -3656,12 +3693,22 @@ pub async fn handle_callback_query(
     if let Some(rest) = data.strip_prefix("admin_actions_sub_") {
         if let Some((section, cid_s)) = rest.rsplit_once('_') {
             if let Ok(cid) = cid_s.parse::<i64>() {
-                if matches!(section, "users" | "fun" | "service") {
+                if matches!(section, "users" | "fun" | "service" | "mass") {
                     let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
                     if !is_adm {
                         let _ = bot
                             .answer_callback_query(q.id)
                             .text("⛔ Управление панелью доступно только Администрации!")
+                            .show_alert(true)
+                            .await;
+                        return Ok(());
+                    }
+                    if section == "mass"
+                        && user_id != crate::config::COIN_GRANT_OWNER_ID
+                    {
+                        let _ = bot
+                            .answer_callback_query(q.id)
+                            .text("⛔ Массовые действия доступны только владельцу бота.")
                             .show_alert(true)
                             .await;
                         return Ok(());
@@ -3977,6 +4024,179 @@ pub async fn handle_callback_query(
                     .await;
                 return Ok(());
             }
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_mass_clear_clowns_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID
+                || !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await
+            {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Массовые действия доступны только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            let removed = db.clear_all_clown_modes().await;
+            refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text(format!("😈 Снято клоун-модов: {}", removed))
+                .show_alert(true)
+                .await;
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_mass_unmute_all_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID
+                || !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await
+            {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Массовые действия доступны только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            let active = db.get_active_mutes(cid).await;
+            let removed = active.len();
+            for (uid, _name, _until) in active {
+                let _ = bot
+                    .restrict_chat_member(
+                        teloxide::types::ChatId(cid),
+                        teloxide::types::UserId(uid),
+                        default_member_permissions(),
+                    )
+                    .await;
+                db.remove_active_mute(cid, uid).await;
+            }
+            refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text(format!("🔊 Снято мутов: {}", removed))
+                .show_alert(true)
+                .await;
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_mass_reset_warns_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID
+                || !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await
+            {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Массовые действия доступны только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            let removed = db.reset_all_warns(cid).await;
+            refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text(format!("⚠️ Снято записей с варнами: {}", removed))
+                .show_alert(true)
+                .await;
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_mass_unfreeze_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID
+                || !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await
+            {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Массовые действия доступны только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+            let _ = bot
+                .set_chat_permissions(
+                    teloxide::types::ChatId(cid),
+                    default_member_permissions(),
+                )
+                .await;
+            let had_lockdown = db.clear_chat_lockdown(cid).await;
+            refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text(if had_lockdown {
+                    "🔥 Чат разморожен, локдаун снят"
+                } else {
+                    "🔥 Чат разморожен"
+                })
+                .show_alert(true)
+                .await;
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("admin_mass_reset_all_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            if user_id != crate::config::COIN_GRANT_OWNER_ID
+                || !is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await
+            {
+                let _ = bot
+                    .answer_callback_query(q.id)
+                    .text("⛔ Массовые действия доступны только владельцу бота.")
+                    .show_alert(true)
+                    .await;
+                return Ok(());
+            }
+
+            let active = db.get_active_mutes(cid).await;
+            let mutes = active.len();
+            for (uid, _name, _until) in active {
+                let _ = bot
+                    .restrict_chat_member(
+                        teloxide::types::ChatId(cid),
+                        teloxide::types::UserId(uid),
+                        default_member_permissions(),
+                    )
+                    .await;
+                db.remove_active_mute(cid, uid).await;
+            }
+            let _ = bot
+                .set_chat_permissions(
+                    teloxide::types::ChatId(cid),
+                    default_member_permissions(),
+                )
+                .await;
+            db.clear_chat_lockdown(cid).await;
+            db.clear_chat_votemutes(cid).await;
+            let warns = db.reset_all_warns(cid).await;
+            let clowns = db.clear_all_clown_modes().await;
+            let voice_bans = db.clear_all_voice_bans().await;
+            let sticker_bans = db.clear_all_sticker_bans().await;
+            if db.is_voice_muted(cid).await {
+                let _ = crate::config::post_voice(
+                    &reqwest::Client::new(),
+                    &format!("/unmute_voice?chat_id={}", cid),
+                )
+                .send()
+                .await;
+                db.set_voice_muted(cid, false).await;
+            }
+
+            refresh_admin_panel(&bot, chat_id, cid, message_id, &db, &cfg, user_id).await;
+            let _ = bot
+                .answer_callback_query(q.id)
+                .text(format!(
+                    "🧹 Сброс выполнен. Мутов: {} · варнов: {} · клоунов: {} · войс-банов: {} · стикер-банов: {}",
+                    mutes, warns, clowns, voice_bans, sticker_bans
+                ))
+                .show_alert(true)
+                .await;
+            return Ok(());
         }
     }
 

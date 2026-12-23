@@ -3037,7 +3037,7 @@ pub fn build_group_admin_keyboard(
                 ]);
             }
         }
-        "actions" | "actions_users" | "actions_fun" | "actions_service" => {
+        "actions" | "actions_users" | "actions_fun" | "actions_service" | "actions_mass" => {
             let section = tab.strip_prefix("actions_").unwrap_or("main");
             rows.push(vec![
                 InlineKeyboardButton::callback(
@@ -3048,11 +3048,18 @@ pub fn build_group_admin_keyboard(
                     if section == "fun" { "💠 Развлечения ✦" } else { "🎭 Развлечения" },
                     format!("admin_actions_sub_fun_{}", chat_id),
                 ),
-                InlineKeyboardButton::callback(
-                    if section == "service" { "💠 Сервис ✦" } else { "⚙️ Сервис" },
-                    format!("admin_actions_sub_service_{}", chat_id),
-                ),
             ]);
+            let mut second_sub_row = vec![InlineKeyboardButton::callback(
+                if section == "service" { "💠 Сервис ✦" } else { "⚙️ Сервис" },
+                format!("admin_actions_sub_service_{}", chat_id),
+            )];
+            if viewer_id == crate::config::COIN_GRANT_OWNER_ID {
+                second_sub_row.push(InlineKeyboardButton::callback(
+                    if section == "mass" { "💠 Массово ✦" } else { "🧨 Массово" },
+                    format!("admin_actions_sub_mass_{}", chat_id),
+                ));
+            }
+            rows.push(second_sub_row);
 
             match section {
                 "users" => {
@@ -3112,6 +3119,37 @@ pub fn build_group_admin_keyboard(
                         InlineKeyboardButton::callback("📢 Реклама (Вайтлист)", format!("admin_menu_whitelist_ad_{}", chat_id)),
                     ]);
                 }
+                "mass" if viewer_id == crate::config::COIN_GRANT_OWNER_ID => {
+                    rows.push(vec![
+                        InlineKeyboardButton::callback(
+                            format!("😈 Снять всех клоунов ({})", active_clowns.len()),
+                            format!("admin_confirm_req_massclown_{}", chat_id),
+                        ),
+                    ]);
+                    rows.push(vec![
+                        InlineKeyboardButton::callback(
+                            format!("🔊 Размутить всех ({})", active_mutes.len()),
+                            format!("admin_confirm_req_massmutes_{}", chat_id),
+                        ),
+                        InlineKeyboardButton::callback(
+                            "⚠️ Снять все варны",
+                            format!("admin_confirm_req_masswarns_{}", chat_id),
+                        ),
+                    ]);
+                    rows.push(vec![
+                        InlineKeyboardButton::callback(
+                            "🔥 Разморозить + снять локдаун",
+                            format!("admin_confirm_req_massunfreeze_{}", chat_id),
+                        ),
+                    ]);
+                    rows.push(vec![
+                        InlineKeyboardButton::callback(
+                            "🧹 Полный сброс наказаний",
+                            format!("admin_confirm_req_massreset_{}", chat_id),
+                        ),
+                    ]);
+                }
+                "mass" => {}
                 _ => {}
             }
             if section != "main" {
@@ -8654,11 +8692,13 @@ mod tests {
         assert!(owner_debug.contains("admin_act_givesnow_1"));
         assert!(owner_debug.contains("admin_act_takesnow_1"));
         assert!(owner_debug.contains("admin_act_givetitle_1"));
+        assert!(owner_debug.contains("admin_actions_sub_mass_1"));
         assert!(!other_debug.contains("admin_act_givecoins_"));
         assert!(!other_debug.contains("admin_act_takecoins_"));
         assert!(!other_debug.contains("admin_act_givesnow_"));
         assert!(!other_debug.contains("admin_act_takesnow_"));
         assert!(!other_debug.contains("admin_act_givetitle_"));
+        assert!(!other_debug.contains("admin_actions_sub_mass_"));
 
         let main_kb = build_group_admin_keyboard(
             1,
@@ -8700,6 +8740,22 @@ mod tests {
         let service_debug = format!("{:?}", service_kb);
         assert!(service_debug.contains("admin_confirm_req_godmode_1"));
         assert!(service_debug.contains("admin_confirm_req_lockdown_1"));
+
+        let mass_kb = build_group_admin_keyboard(
+            1,
+            &chat,
+            "actions_mass",
+            &[],
+            &[],
+            false,
+            crate::config::COIN_GRANT_OWNER_ID,
+        );
+        let mass_debug = format!("{:?}", mass_kb);
+        assert!(mass_debug.contains("admin_confirm_req_massclown_1"));
+        assert!(mass_debug.contains("admin_confirm_req_massmutes_1"));
+        assert!(mass_debug.contains("admin_confirm_req_masswarns_1"));
+        assert!(mass_debug.contains("admin_confirm_req_massunfreeze_1"));
+        assert!(mass_debug.contains("admin_confirm_req_massreset_1"));
     }
 
     #[test]

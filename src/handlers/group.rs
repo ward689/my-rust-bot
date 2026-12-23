@@ -6971,7 +6971,6 @@ fn should_apply_ai_verdict_inner(
 
     // «Дай инсту» и подобные просьбы — обычное общение, не реклама и не доксинг.
     if !is_severe_ai_verdict(&verdict.severity)
-        && !has_custom_rules
         && !has_any_link
         && is_benign_instagram_chatter(cleaned_text, meta)
     {

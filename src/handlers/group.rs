@@ -19,6 +19,16 @@ use teloxide::types::{
 
 static CHAT_CONTEXT_HISTORY: OnceLock<Mutex<HashMap<i64, VecDeque<String>>>> = OnceLock::new();
 
+/// Сообщения с итогом разгаданной загадки живут в чате 2 минуты, потом удаляются.
+const RIDDLE_SOLUTION_AUTO_DELETE_SECS: u64 = 120;
+
+fn schedule_riddle_cleanup(bot: Bot, chat_id: ChatId, message_id: MessageId) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(RIDDLE_SOLUTION_AUTO_DELETE_SECS)).await;
+        let _ = bot.delete_message(chat_id, message_id).await;
+    });
+}
+
 fn chat_ctx_map() -> &'static Mutex<HashMap<i64, VecDeque<String>>> {
     CHAT_CONTEXT_HISTORY.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -219,7 +229,13 @@ pub async fn handle_group_message(
                     coins,
                     total_pts
                 );
-                let _ = bot.send_message(msg.chat.id, win_msg).parse_mode(ParseMode::Html).await;
+                if let Ok(sent_win) = bot
+                    .send_message(msg.chat.id, win_msg)
+                    .parse_mode(ParseMode::Html)
+                    .await
+                {
+                    schedule_riddle_cleanup(bot.clone(), msg.chat.id, sent_win.id);
+                }
             }
         }
     }
@@ -237,9 +253,16 @@ pub async fn handle_group_message(
                         .parse_mode(ParseMode::Html)
                         .reply_markup(InlineKeyboardMarkup::default())
                         .await;
+                    schedule_riddle_cleanup(bot.clone(), msg.chat.id, MessageId(solved.message_id));
                 }
                 let win_msg = crate::grinch::render_solved_message(&user_str, &solved, riddle);
-                let _ = bot.send_message(msg.chat.id, win_msg).parse_mode(ParseMode::Html).await;
+                if let Ok(sent_win) = bot
+                    .send_message(msg.chat.id, win_msg)
+                    .parse_mode(ParseMode::Html)
+                    .await
+                {
+                    schedule_riddle_cleanup(bot.clone(), msg.chat.id, sent_win.id);
+                }
             }
         }
     }
@@ -8489,6 +8512,11 @@ mod tests {
         let other_kb = build_group_admin_keyboard(1, &chat, "actions", &[], &[], false, 12345);
         assert!(format!("{:?}", owner_kb).contains("admin_act_givecoins_1"));
         assert!(!format!("{:?}", other_kb).contains("admin_act_givecoins_"));
+    }
+
+    #[test]
+    fn test_riddle_solution_cleanup_is_two_minutes() {
+        assert_eq!(RIDDLE_SOLUTION_AUTO_DELETE_SECS, 120);
     }
 
     #[test]

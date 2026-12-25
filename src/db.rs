@@ -648,6 +648,8 @@ pub struct AppData {
     #[serde(default)]
     pub ai_feedback_examples: Vec<AiFeedbackExample>,
     #[serde(default)]
+    pub ai_feedback_policy_version: u32,
+    #[serde(default)]
     pub severe_cases: HashMap<String, SevereModerationCase>,
     #[serde(default)]
     pub feedback_ideas: HashMap<String, FeedbackIdea>,
@@ -826,6 +828,7 @@ impl Default for AppData {
             ai_provider: default_ai_provider(),
             local_ai_model: default_local_ai_model(),
             ai_feedback_examples: Vec::new(),
+            ai_feedback_policy_version: 0,
             severe_cases: HashMap::new(),
             feedback_ideas: HashMap::new(),
             casino_currency: HashMap::new(),
@@ -3394,6 +3397,10 @@ impl Database {
         d.ai_feedback_examples
             .iter()
             .rev()
+            // Положительные старые примеры слишком часто оказывались
+            // ошибочными («Сука», «педофил», «Мефедрон» и т.п.).
+            // В промпт идут только отклонённые ложные срабатывания.
+            .filter(|e| !e.is_violation)
             .take(25)
             .map(|e| (e.text.clone(), e.is_violation, e.note.clone()))
             .collect()
@@ -3487,6 +3494,29 @@ impl Database {
             d.ai_feedback_examples.clear();
         }
         self.save().await;
+    }
+
+    /// Одноразовый сброс старой памяти ИИ: в ней были пометки вроде
+    /// «Сука» / «педофил» / «Мефедрон» = нарушение, из-за которых модель
+    /// начинала реагировать на отдельные слова. Новые примеры начнут
+    /// накапливаться уже по текущим правилам.
+    pub async fn migrate_ai_feedback_policy_v2(&self) -> bool {
+        let changed = {
+            let mut d = self.data.write().await;
+            if d.ai_feedback_policy_version >= 2 {
+                false
+            } else {
+                d.ai_feedback_policy_version = 2;
+                d.ai_feedback_examples.clear();
+                d.ai_confirmed_ok = 0;
+                d.ai_false_positives = 0;
+                true
+            }
+        };
+        if changed {
+            self.save().await;
+        }
+        changed
     }
 
     /// Запоминает пример владельца принудительно и не зависит от ai_auto_learn.

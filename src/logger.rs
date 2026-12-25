@@ -148,6 +148,8 @@ fn classify_header(severity: &str, source_kind: &str, reason: &str) -> (&'static
             let r = reason.to_lowercase();
             if r.contains("реклам") || r.contains("спам") || r.contains("ссылк") || r.contains("канал") {
                 ("▪", "APEX // АНТИ-СПАМ И РЕКЛАМА")
+            } else if r.contains("сексизм") || r.contains("сексист") {
+                ("▪", "APEX // СЕКСИЗМ")
             } else if r.contains("деанон") || r.contains("данн") || r.contains("адрес") || r.contains("карт") {
                 ("▪", "APEX // ЗАЩИТА ПЕРСОНАЛЬНЫХ ДАННЫХ")
             } else {

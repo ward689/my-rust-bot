@@ -78,6 +78,9 @@ async fn async_main() {
         cfg.default_chat_id,
     );
     log::info!("State file: {}", state_path);
+    if db.migrate_ai_feedback_policy_v2().await {
+        log::info!("AI feedback memory reset: old poisoned examples removed");
+    }
 
     // Страховочное автосохранение: даже если какой-то код изменил данные
     // без явного save(), снимок всё равно уйдёт на диск в течение 15 секунд.

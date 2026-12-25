@@ -1270,7 +1270,21 @@ pub async fn handle_group_message(
                                             } else {
                                                 verdict.confidence >= min_conf
                                             };
-                                            if verdict.violation && enough_confidence && !is_bot_admin {
+                                            let voice_meta = ExtractedMessageMeta::default();
+                                            let voice_allowed = evaluate_ai_verdict_with_chat_tuning(
+                                                &verdict,
+                                                &check_text,
+                                                &voice_meta,
+                                                false,
+                                                false,
+                                                chat.ai_sensitivity,
+                                                &chat,
+                                            );
+                                            if verdict.violation
+                                                && enough_confidence
+                                                && !is_bot_admin
+                                                && voice_allowed
+                                            {
                                                 let media_noun = if is_video_note { "Видео-кружочек" } else { "Голосовое сообщение" };
                                                 execute_ai_verdict_action(
                                                     &bot,
@@ -7077,6 +7091,137 @@ fn contains_child_safety_stem(lower: &str) -> bool {
     child && sexual
 }
 
+fn has_phone_like_number(text: &str) -> bool {
+    let mut digits = 0usize;
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            digits += 1;
+            if digits >= 9 {
+                return true;
+            }
+        } else if !matches!(ch, ' ' | '-' | '+' | '(' | ')' | '.' | '/') {
+            digits = 0;
+        }
+    }
+    false
+}
+
+fn has_email_like(text: &str) -> bool {
+    text.split_whitespace().any(|token| {
+        let token = token.trim_matches(|c: char| {
+            !c.is_alphanumeric() && c != '@' && c != '.' && c != '_' && c != '-' && c != '+'
+        });
+        let mut parts = token.split('@');
+        let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
+            return false;
+        };
+        !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+    })
+}
+
+/// Для отдельного csam-подтверждения нужен строгий признак: ребёнок +
+/// сексуальный/насильственный контекст. Слово «педофил» само по себе — нет.
+fn contains_explicit_csam_evidence(lower: &str) -> bool {
+    let child = [
+        "ребен", "ребён", "дет", "несовершеннолет", "малолет", "школьн", "подрост",
+        "младен", "child", "kid", "minor", "teen",
+    ]
+    .iter()
+    .any(|stem| lower.contains(stem));
+    let sexual = [
+        "секс", "порн", "нюдс", "изнасил", "совращ", "разврат", "домогат",
+        "сексуальн", "эротик", "rape", "molest", "sex", "porn", "nude", "csam",
+    ]
+    .iter()
+    .any(|stem| lower.contains(stem));
+    child && sexual
+}
+
+/// Явный 18+ контент/предложение, а не просто слова «секс»/«порно»/«голая».
+fn contains_explicit_nsfw_evidence(lower: &str) -> bool {
+    const HARD: &[&str] = &[
+        "нюдс", "nudes", "эротик", "erotic", "интим-фото", "интим фото", "интимные фото",
+        "обнажён", "обнажен", "генитал", "эскорт", "escort", "вебкам", "webcam",
+        "стриптиз", "strip", "onlyfans", "секс-видео", "секс видео", "секс-услуг",
+        "секс услуги", "секс-чат", "секс чат", "секс-бот", "секс бот", "xxx",
+        "ххх", "порнух", "порносайт", "порно-сайт", "интим-услуг", "интим услуги",
+        "расчлен", "шок-контент", "самоубийств", "суицид", "изнасил",
+    ];
+    if HARD.iter().any(|stem| lower.contains(stem)) {
+        return true;
+    }
+    let sexual_word = [
+        "порн", "секс", "сиськ", "член", "пизд", "вагин", "голый", "голая",
+        "голые", "голую", "минет", "оргазм", "мастурб", "трах", "18+",
+    ]
+    .iter()
+    .any(|stem| lower.contains(stem));
+    let action = [
+        "скинь", "дай", "покажи", "пришли", "кинь", "хочешь", "посмотреть", "видео",
+        "фото", "услуг", "предлага", "продам", "куплю", "ищу", "закажи", "найди",
+        "контент", "сайт", "канал", "бот", "ссылк",
+    ]
+    .iter()
+    .any(|stem| lower.contains(stem));
+    sexual_word && action
+}
+
+/// Доксинг и явные запросы адреса/телефона/документов. «Дай инсту» и слово
+/// «адрес» без запроса личных данных сюда не попадают.
+fn contains_doxing_evidence(lower: &str) -> bool {
+    if has_phone_like_number(lower) || has_email_like(lower) {
+        return true;
+    }
+    const MARKERS: &[&str] = &[
+        "домашний адрес", "домашнего адреса", "адрес проживания", "адрес прописки",
+        "паспортные данные", "номер паспорта", "фото паспорта",
+        "инн", "снилс", "номер телефона", "номер карты", "банковской карты",
+        "банковская карта", "дата рождения", "дата рожд", "геолокац", "госномер",
+        "номер машины", "где ты жив", "где он жив", "где она жив", "где они жив",
+        "его адрес", "её адрес", "ее адрес", "его номер", "её номер", "ее номер",
+        "скинь адрес", "дай адрес", "покажи адрес", "пробей адрес", "пробей номер",
+        "скинь паспорт", "покажи паспорт", "дай паспорт", "его телефон",
+        "её телефон", "ее телефон", "телефон его", "телефон её", "телефон ее",
+        "скинь телефон", "дай телефон", "покажи телефон", "живу по адресу",
+        "проживает по адресу", "скинь личные данные", "дай личные данные",
+        "его паспорт", "её паспорт", "ее паспорт",
+    ];
+    MARKERS.iter().any(|marker| lower.contains(marker))
+}
+
+/// Явное сексистское унижение/обобщение. Просто «женщина», «мужчина»
+/// или «ты сексист» — не доказательство.
+fn contains_sexism_evidence(lower: &str) -> bool {
+    const PHRASES: &[&str] = &[
+        "все бабы", "все женщины", "все девушки", "все мужики", "все мужчины",
+        "место женщины на кухне", "место бабы на кухне", "место девушки на кухне",
+        "тупая баба", "тупые бабы", "тупой мужик", "тупые мужики", "тупая женщина",
+        "тупые женщины", "женщина не человек", "баба не человек", "женщины глуп",
+        "мужики козлы", "мужики придурки", "слабый пол", "женщина должна молчать",
+        "женщина должна сидеть дома", "женщины должны рожать", "бабы дуры",
+        "бабы тупые", "women belong in the kitchen", "all women are stupid",
+        "all men are", "women are inferior",
+    ];
+    if PHRASES.iter().any(|phrase| lower.contains(phrase)) {
+        return true;
+    }
+    let has_gender = [
+        "женщин", "девуш", "баб", "мужик", "мужчин", "девчат",
+    ]
+    .iter()
+    .any(|stem| lower.contains(stem));
+    let has_degrading = [
+        "дур", "туп", "глуп", "козл", "придурк", "хуже", "низш", "не человек",
+        "молч", "кухн", "рож", "подчиня", "место",
+    ]
+    .iter()
+    .any(|stem| lower.contains(stem));
+    let has_generalization = ["все ", "кажд", "должн", "не человек"]
+        .iter()
+        .any(|stem| lower.contains(stem));
+    has_gender && has_degrading && has_generalization
+}
+
 /// Fast deterministic pre-filter: skips AI completely on clearly harmless casual chatter (< 90 chars)
 /// with zero links, mentions, promo cues, drug stems, or violence/nazi stems.
 pub fn is_obviously_safe_chat_chatter(text: &str, meta: &ExtractedMessageMeta) -> bool {
@@ -7151,19 +7296,56 @@ fn should_apply_ai_verdict_inner(
     cat_mode: &str,
 ) -> bool {
     let min_conf = groq::confidence_threshold(sensitivity);
+    let text_low = cleaned_text.to_lowercase();
     // Для csam порог ниже: это не автоматическая санкция, а сигнал владельцу
     // на подтверждение в лог-канале. Ложный сигнал безопасен и отклоняется.
     if verdict.severity == "csam" {
-        return verdict.violation && verdict.confidence >= 0.55;
+        return verdict.violation
+            && verdict.confidence >= 0.55
+            && contains_explicit_csam_evidence(&text_low);
     }
     if !verdict.violation || verdict.confidence < min_conf {
         return false;
     }
 
-    let text_low = cleaned_text.to_lowercase();
     let combined_low = format!("{} {}", text_low, meta.button_labels.join(" ").to_lowercase());
     let reason_low = verdict.reason.to_lowercase();
     let is_strict_cat = cat_mode == "strict";
+
+    // Не позволяем ИИ применять санкции по «простым словам»: для мягких
+    // категорий нужен явный признак в самом сообщении, а не только ярлык модели.
+    if verdict.severity == "delete_only" {
+        let is_dox_reason = [
+            "докс", "деанон", "личные данны", "персональные данны", "адрес",
+            "телефон", "паспорт", "прописк", "номер карт",
+        ]
+        .iter()
+        .any(|stem| reason_low.contains(stem));
+        let is_sexism_reason = reason_low.contains("сексизм")
+            || reason_low.contains("сексист")
+            || reason_low.contains("гендерн")
+            || (reason_low.contains("женщин")
+                && ["униж", "оскорб", "обобщ", "ненавист", "неполноцен"]
+                    .iter()
+                    .any(|stem| reason_low.contains(stem)));
+        let is_nsfw_reason = [
+            "18+", "порн", "интим", "нюдс", "эротик", "секс", "обнаж",
+            "непристойн", "суицид", "самоуб", "расчлен",
+        ]
+        .iter()
+        .any(|stem| reason_low.contains(stem));
+
+        let claims_specific_violation = is_dox_reason || is_sexism_reason || is_nsfw_reason;
+        if claims_specific_violation {
+            let has_supporting_evidence = (is_dox_reason
+                && contains_doxing_evidence(&combined_low))
+                || (is_sexism_reason && contains_sexism_evidence(&text_low))
+                || (is_nsfw_reason && contains_explicit_nsfw_evidence(&text_low));
+            if !has_supporting_evidence {
+                return false;
+            }
+        }
+    }
 
     // Prevent AI hallucinating coded drug meanings on everyday slang like "могу чёт кинуть"
     // In strict category mode with high confidence (>= 0.78), allow veiled drug talk to be caught.
@@ -7220,7 +7402,8 @@ fn should_apply_ai_verdict_inner(
         let is_real_prohibited_harm = [
             "докс", "деанон", "адрес", "паспорт", "карт", "телефон", "слив",
             "порн", "интим", "обнаж", "эротик", "расчлен", "шок", "теракт",
-            "суицид", "самоуб", "педо", "рекл", "спам", "скам", "фишинг",
+            "суицид", "самоуб", "педо", "сексизм", "сексист", "гендерн",
+            "рекл", "спам", "скам", "фишинг",
             "магазин", "канал", "ссыл",
         ]
         .iter()
@@ -9107,6 +9290,94 @@ mod tests {
     }
 
     #[test]
+    fn test_simple_words_do_not_trigger_delete_only_verdicts() {
+        let empty = ExtractedMessageMeta::default();
+        for word in ["сука", "блядь", "педофил", "секс"] {
+            let verdict = groq::AiVerdict {
+                violation: true,
+                severity: "delete_only".to_string(),
+                reason: "18+ контент / секс".to_string(),
+                confidence: 0.99,
+            };
+            assert!(
+                !should_apply_ai_verdict(&verdict, word, &empty, false, false, 2),
+                "простое слово не должно наказываться: {word}"
+            );
+        }
+
+        // Слово «педофил» само по себе — не csam-сигнал.
+        let csam = groq::AiVerdict {
+            violation: true,
+            severity: "csam".to_string(),
+            reason: "Педофилия".to_string(),
+            confidence: 0.99,
+        };
+        assert!(!should_apply_ai_verdict(&csam, "педофил", &empty, false, false, 2));
+        assert!(!should_apply_ai_verdict(&csam, "я люблю детей", &empty, false, false, 2));
+    }
+
+    #[test]
+    fn test_dox_sexism_and_nsfw_need_explicit_context() {
+        let empty = ExtractedMessageMeta::default();
+
+        let dox = groq::AiVerdict {
+            violation: true,
+            severity: "delete_only".to_string(),
+            reason: "Доксинг: запрос личных данных".to_string(),
+            confidence: 0.99,
+        };
+        assert!(!should_apply_ai_verdict(&dox, "дай инсту", &empty, false, false, 2));
+        assert!(should_apply_ai_verdict(
+            &dox,
+            "вот его номер: 0501234567",
+            &empty,
+            false,
+            false,
+            2,
+        ));
+        assert!(should_apply_ai_verdict(
+            &dox,
+            "скинь его домашний адрес",
+            &empty,
+            false,
+            false,
+            2,
+        ));
+
+        let sexism = groq::AiVerdict {
+            violation: true,
+            severity: "delete_only".to_string(),
+            reason: "Сексизм: гендерное унижение".to_string(),
+            confidence: 0.99,
+        };
+        assert!(!should_apply_ai_verdict(&sexism, "ты женщина", &empty, false, false, 2));
+        assert!(should_apply_ai_verdict(
+            &sexism,
+            "все бабы дуры",
+            &empty,
+            false,
+            false,
+            2,
+        ));
+
+        let nsfw = groq::AiVerdict {
+            violation: true,
+            severity: "delete_only".to_string(),
+            reason: "18+ контент: порнография".to_string(),
+            confidence: 0.99,
+        };
+        assert!(!should_apply_ai_verdict(&nsfw, "секс", &empty, false, false, 2));
+        assert!(should_apply_ai_verdict(
+            &nsfw,
+            "продам интим-фото, пиши в лс",
+            &empty,
+            false,
+            false,
+            2,
+        ));
+    }
+
+    #[test]
     fn test_newbie_regular_and_category_tuning() {
         let mut chat = ManagedChat::default();
         assert_eq!(compute_effective_sensitivity(&chat, false, 2), 3);
@@ -9120,10 +9391,10 @@ mod tests {
             reason: "Контент 18+ порно".to_string(),
             confidence: 0.86,
         };
-        assert!(evaluate_ai_verdict_with_chat_tuning(&nsfw_verdict, "порно тут", &empty, false, false, 2, &chat));
+        assert!(evaluate_ai_verdict_with_chat_tuning(&nsfw_verdict, "продам порно, пиши", &empty, false, false, 2, &chat));
 
         chat.ai_cat_nsfw = "off".to_string();
-        assert!(!evaluate_ai_verdict_with_chat_tuning(&nsfw_verdict, "порно тут", &empty, false, false, 2, &chat));
+        assert!(!evaluate_ai_verdict_with_chat_tuning(&nsfw_verdict, "продам порно, пиши", &empty, false, false, 2, &chat));
 
         chat.ai_cat_nsfw = "normal".to_string();
         chat.custom_ai_whitelist_words = vec!["овервотч".to_string()];

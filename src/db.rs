@@ -480,6 +480,8 @@ pub struct GrinchRiddleState {
     pub riddle_id: u32,
     pub created_at: i64,
     pub message_id: i32,
+    #[serde(default)]
+    pub forced: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -4292,6 +4294,11 @@ impl Database {
         self.save().await;
     }
 
+    pub async fn get_active_santa_riddle(&self, chat_id: i64) -> Option<ActiveSantaRiddle> {
+        let d = self.data.read().await;
+        d.active_santa_riddles.get(&chat_id).cloned()
+    }
+
     pub async fn set_active_santa_riddle(&self, chat_id: i64, riddle: ActiveSantaRiddle) {
         {
             let mut d = self.data.write().await;
@@ -4424,6 +4431,33 @@ impl Database {
         Some(riddle_id)
     }
 
+    /// Выбирает случайную загадку только из заданного списка (например, уровня 5/6).
+    /// Если все загадки этого уровня уже выдавались, сбрасывает только их отметки.
+    pub async fn allocate_grinch_riddle_from(&self, chat_id: i64, allowed: &[u32]) -> Option<u32> {
+        use rand::seq::SliceRandom;
+        if allowed.is_empty() {
+            return None;
+        }
+        let riddle_id = {
+            let mut d = self.data.write().await;
+            let used = d.grinch_used.entry(chat_id).or_default();
+            let mut candidates: Vec<u32> = allowed
+                .iter()
+                .copied()
+                .filter(|id| !used.contains(id))
+                .collect();
+            if candidates.is_empty() {
+                used.retain(|id| !allowed.contains(id));
+                candidates = allowed.to_vec();
+            }
+            let chosen = *candidates.choose(&mut rand::thread_rng())?;
+            used.push(chosen);
+            chosen
+        };
+        self.save().await;
+        Some(riddle_id)
+    }
+
     pub async fn get_grinch_riddle(&self, chat_id: i64) -> Option<GrinchRiddleState> {
         let d = self.data.read().await;
         d.grinch_active.get(&chat_id).cloned()
@@ -4446,6 +4480,16 @@ impl Database {
     pub async fn get_grinch_solved_at(&self, chat_id: i64) -> i64 {
         let d = self.data.read().await;
         d.grinch_solved_at.get(&chat_id).copied().unwrap_or(0)
+    }
+
+    pub async fn reset_grinch_solved_at(&self, chat_id: i64) {
+        let changed = {
+            let mut d = self.data.write().await;
+            d.grinch_solved_at.remove(&chat_id).is_some()
+        };
+        if changed {
+            self.save().await;
+        }
     }
 
     pub async fn get_grinch_issued_count(&self, chat_id: i64) -> usize {
@@ -4490,13 +4534,16 @@ impl Database {
         text: &str,
     ) -> Option<GrinchSolveResult> {
         let now = chrono::Utc::now().timestamp();
-        if !crate::grinch::is_running_at(now) || text.trim().is_empty() {
+        if text.trim().is_empty() {
             return None;
         }
 
         let result = {
             let mut d = self.data.write().await;
             let active = d.grinch_active.get(&chat_id).cloned()?;
+            if !crate::grinch::is_running_at(now) && !active.forced {
+                return None;
+            }
             let riddle = crate::grinch::riddle(active.riddle_id)?;
             if !crate::grinch::check_answer(active.riddle_id, text) {
                 return None;

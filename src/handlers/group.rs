@@ -3565,6 +3565,9 @@ pub fn build_god_mode_keyboard(chat_id: i64, is_quarantine: bool) -> InlineKeybo
     let q_btn = if is_quarantine { "🟢 Снять карантин" } else { "🤐 Карантин админов" };
     InlineKeyboardMarkup::new(vec![
         vec![
+            InlineKeyboardButton::callback("🎄 Загадки и ивенты", format!("god_menu_riddles_{}", chat_id)),
+        ],
+        vec![
             InlineKeyboardButton::callback("🕊️ Всеобщая амнистия", format!("god_act_amnesty_{}", chat_id)),
             InlineKeyboardButton::callback("📢 Голос Свыше", format!("god_act_voice_{}", chat_id)),
         ],
@@ -3594,6 +3597,47 @@ pub fn build_god_mode_keyboard(chat_id: i64, is_quarantine: bool) -> InlineKeybo
         ],
         vec![
             InlineKeyboardButton::callback("« Назад в панель", format!("open_admin_panel_{}", chat_id)),
+            InlineKeyboardButton::callback("✖ Закрыть", "close_panel".to_string()),
+        ],
+    ])
+}
+
+pub fn render_god_events_text(chat_title: &str) -> String {
+    format!(
+        "<b>▪ APEX GOD MODE // ЗАГАДКИ И ИВЕНТЫ</b>\n\
+        <code>───────────────────────</code>\n\
+        <b>Чат:</b> <code>{}</code>\n\n\
+        <b>⚡ Быстрые вызовы (сразу, без ожидания кулдауна):</b>\n\
+        • 🎲 Случайная загадка Гринча\n\
+        • 5 и 6 огоньков — только загадки выбранной сложности\n\
+        • 🎅 Загадка Деда Мороза\n\
+        • 🎁 Рейд Деда Мороза (5 подарков по +75 🪙 / +10 ❄️)\n\
+        • 📢 Анонс Гринча\n\
+        • ♻️ Сброс 2-часового кулдауна Гринча\n\n\
+        <i>Загадки и анонсы подчиняются автоудалению через 10 минут, но активные загадки остаются до ответа или замены.</i>",
+        html_escape(chat_title)
+    )
+}
+
+pub fn build_god_events_keyboard(chat_id: i64) -> InlineKeyboardMarkup {
+    InlineKeyboardMarkup::new(vec![
+        vec![
+            InlineKeyboardButton::callback("🎲 Случайная загадка", format!("god_riddle_grinch_any_{}", chat_id)),
+            InlineKeyboardButton::callback("🔥5 огоньков", format!("god_riddle_grinch_5_{}", chat_id)),
+        ],
+        vec![
+            InlineKeyboardButton::callback("🔥6 огоньков", format!("god_riddle_grinch_6_{}", chat_id)),
+            InlineKeyboardButton::callback("🎅 Загадка Деда Мороза", format!("god_riddle_santa_{}", chat_id)),
+        ],
+        vec![
+            InlineKeyboardButton::callback("🎁 Рейд Деда Мороза", format!("god_santa_raid_{}", chat_id)),
+            InlineKeyboardButton::callback("📢 Анонс Гринча", format!("god_grinch_announce_{}", chat_id)),
+        ],
+        vec![
+            InlineKeyboardButton::callback("♻️ Сбросить кулдаун Гринча", format!("god_grinch_reset_{}", chat_id)),
+        ],
+        vec![
+            InlineKeyboardButton::callback("« Назад в GOD MODE", format!("admin_act_godmode_{}", chat_id)),
             InlineKeyboardButton::callback("✖ Закрыть", "close_panel".to_string()),
         ],
     ])
@@ -4409,6 +4453,9 @@ pub fn build_group_user_keyboard(chat_id: i64) -> InlineKeyboardMarkup {
         vec![
             InlineKeyboardButton::callback("🎁 Адвент", "advent_panel".to_string()),
             InlineKeyboardButton::callback("❄️ Лавка", "snowshop_open".to_string()),
+        ],
+        vec![
+            InlineKeyboardButton::callback("🔐 Панель администрации", format!("admin_login_{}", chat_id)),
         ],
         vec![
             InlineKeyboardButton::callback("📖 Помощь", format!("user_help_short_{}", chat_id)),

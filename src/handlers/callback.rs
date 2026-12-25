@@ -4,11 +4,12 @@ use crate::games::{get_snake_keyboard, render_snake_board};
 use crate::handlers::group::{
     build_ad_whitelist_keyboard, build_god_audit_keyboard, build_god_backup_keyboard,
     build_god_drop_keyboard, build_god_imm_keyboard, build_god_mode_keyboard,
-    build_god_roles_keyboard, build_god_shield_keyboard, build_group_user_keyboard,
+    build_god_roles_keyboard, build_god_shield_keyboard, build_god_events_keyboard,
+    build_group_user_keyboard,
     build_help_keyboard, build_role_perms_keyboard, build_shop_keyboard,
     build_whitelist_channels_keyboard, is_owner_check, refresh_admin_panel,
     render_ad_whitelist_text, render_god_audit_text, render_god_backup_text,
-    render_god_drop_text, render_god_imm_text, render_god_mode_text,
+    render_god_drop_text, render_god_imm_text, render_god_mode_text, render_god_events_text,
     render_god_roles_view, render_god_shield_text, render_help_admins_text,
     render_help_main_text, render_help_report_text, render_help_shop_text,
     render_help_users_text, render_role_perms_text, render_shop_main_text,
@@ -630,6 +631,148 @@ pub async fn handle_callback_query(
     }
 
 
+
+    if let Some(rest) = data.strip_prefix("god_menu_riddles_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
+            if !is_adm {
+                let _ = bot.answer_callback_query(q.id).text("⛔ Доступно только Создателю и Администрации!").show_alert(true).await;
+                return Ok(());
+            }
+            if let Some(chat) = db.get_chat(cid).await {
+                let text = render_god_events_text(&chat.title);
+                let kb = build_god_events_keyboard(cid);
+                let _ = bot.edit_message_text(chat_id, message_id, text)
+                    .parse_mode(ParseMode::Html)
+                    .reply_markup(kb)
+                    .await;
+                let _ = bot.answer_callback_query(q.id).await;
+                return Ok(());
+            }
+        }
+    }
+
+    // GOD MODE: принудительный вызов загадки Гринча (любая / только 5 / только 6).
+    if let Some(rest) = data.strip_prefix("god_riddle_grinch_") {
+        if let Some((tag, cid_str)) = rest.rsplit_once('_') {
+            if let Ok(cid) = cid_str.parse::<i64>() {
+                let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
+                if !is_adm {
+                    let _ = bot.answer_callback_query(q.id).text("⛔ Доступно только Создателю и Администрации!").show_alert(true).await;
+                    return Ok(());
+                }
+                let level = match tag {
+                    "5" => Some(5u8),
+                    "6" => Some(6u8),
+                    _ => None,
+                };
+                let old = db.get_grinch_riddle(cid).await;
+                match crate::grinch::post_forced_riddle(&bot, &db, cid, level).await {
+                    Some(id) => {
+                        if let Some(old) = old {
+                            if old.message_id != 0 {
+                                let _ = bot.delete_message(
+                                    teloxide::types::ChatId(cid),
+                                    teloxide::types::MessageId(old.message_id),
+                                ).await;
+                            }
+                        }
+                        let _ = bot.answer_callback_query(q.id)
+                            .text(format!("🧩 Загадка #{} отправлена в чат", id))
+                            .await;
+                    }
+                    None => {
+                        let _ = bot.answer_callback_query(q.id)
+                            .text("⚠️ Не удалось отправить загадку. Проверь права бота в чате.")
+                            .show_alert(true)
+                            .await;
+                    }
+                }
+                return Ok(());
+            }
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("god_riddle_santa_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
+            if !is_adm {
+                let _ = bot.answer_callback_query(q.id).text("⛔ Доступно только Создателю и Администрации!").show_alert(true).await;
+                return Ok(());
+            }
+            let old = db.get_active_santa_riddle(cid).await;
+            if crate::winter::post_random_riddle(&bot, &db, cid).await {
+                if let Some(old) = old {
+                    if old.message_id != 0 {
+                        let _ = bot.delete_message(
+                            teloxide::types::ChatId(cid),
+                            teloxide::types::MessageId(old.message_id),
+                        ).await;
+                    }
+                }
+                let _ = bot.answer_callback_query(q.id).text("🎅 Загадка Деда Мороза отправлена в чат").await;
+            } else {
+                let _ = bot.answer_callback_query(q.id)
+                    .text("⚠️ Не удалось отправить загадку Деда Мороза.")
+                    .show_alert(true)
+                    .await;
+            }
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("god_santa_raid_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
+            if !is_adm {
+                let _ = bot.answer_callback_query(q.id).text("⛔ Доступно только Создателю и Администрации!").show_alert(true).await;
+                return Ok(());
+            }
+            if crate::winter::post_raid(&bot, &db, cid, chrono::Utc::now().timestamp()).await {
+                let _ = bot.answer_callback_query(q.id).text("🎁 Рейд Деда Мороза отправлен в чат").await;
+            } else {
+                let _ = bot.answer_callback_query(q.id)
+                    .text("⚠️ Не удалось отправить рейд Деда Мороза.")
+                    .show_alert(true)
+                    .await;
+            }
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("god_grinch_announce_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
+            if !is_adm {
+                let _ = bot.answer_callback_query(q.id).text("⛔ Доступно только Создателю и Администрации!").show_alert(true).await;
+                return Ok(());
+            }
+            if crate::grinch::send_announcement(&bot, &db, cid).await {
+                let _ = bot.answer_callback_query(q.id).text("📢 Анонс Гринча отправлен в чат").await;
+            } else {
+                let _ = bot.answer_callback_query(q.id)
+                    .text("⚠️ Не удалось отправить анонс Гринча.")
+                    .show_alert(true)
+                    .await;
+            }
+            return Ok(());
+        }
+    }
+
+    if let Some(rest) = data.strip_prefix("god_grinch_reset_") {
+        if let Ok(cid) = rest.parse::<i64>() {
+            let is_adm = is_group_admin_or_owner(&bot, &db, &cfg, user_id, cid).await;
+            if !is_adm {
+                let _ = bot.answer_callback_query(q.id).text("⛔ Доступно только Создателю и Администрации!").show_alert(true).await;
+                return Ok(());
+            }
+            db.reset_grinch_solved_at(cid).await;
+            let _ = bot.answer_callback_query(q.id)
+                .text("♻️ Кулдаун Гринча сброшен. Можно вызывать следующую загадку.")
+                .await;
+            return Ok(());
+        }
+    }
 
     if let Some(rest) = data.strip_prefix("open_god_mode_") {
         if let Ok(cid) = rest.parse::<i64>() {

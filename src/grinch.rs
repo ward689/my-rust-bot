@@ -18,7 +18,7 @@ use teloxide::types::{
 };
 use tokio::sync::Mutex;
 
-pub const TOTAL_RIDDLES: usize = 300;
+pub const TOTAL_RIDDLES: usize = 360;
 pub const RIDDLE_ROTATE_SECS: i64 = 4 * 60 * 60;
 /// После правильного ответа новая загадка появляется не раньше чем через 2 часа.
 pub const RIDDLE_SOLVE_COOLDOWN_SECS: i64 = 2 * 60 * 60;
@@ -155,6 +155,9 @@ fn format_countdown(seconds: i64) -> String {
 /// Уровень → (зимние баллы, коины).
 pub fn reward_for(level: u8) -> (u32, i64) {
     match level {
+        6 => (100, 1200),
+        5 => (65, 650),
+        4 => (50, 500),
         3 => (35, 300),
         2 => (20, 150),
         _ => (10, 75),
@@ -163,6 +166,9 @@ pub fn reward_for(level: u8) -> (u32, i64) {
 
 fn level_badge(level: u8) -> &'static str {
     match level {
+        6 => "🔥🔥🔥🔥🔥🔥 Абсолютный хардкор",
+        5 => "🔥🔥🔥🔥🔥 Легендарный хардкор",
+        4 => "🔥🔥🔥🔥 Очень сложная",
         3 => "🔥🔥🔥 Хардкор",
         2 => "🔥🔥 Очень сложная",
         _ => "🔥 Сложная",
@@ -238,7 +244,7 @@ pub fn render_announcement() -> String {
         "{}\n\n{}\n\n\
          ╭ 📅 <b>Когда играем:</b> 23 декабря 00:00 — 31 декабря 23:59\n\
          ├ 🧩 <b>Как играть:</b> Гринч будет подкидывать загадки в чат. Первый, кто напишет правильный ответ, забирает награду.\n\
-         ├ 🎁 <b>Награда:</b> от +10 ❄️ и +75 🪙 до +35 ❄️ и +300 🪙 — зависит от сложности.\n\
+         ├ 🎁 <b>Награда:</b> от +10 ❄️ и +75 🪙 до +100 ❄️ и +1200 🪙 — зависит от сложности.\n\
          ├ 💡 <b>Подсказка:</b> нажми на кнопку под загадкой.\n\
          ╰ 📊 <b>Штаб и топ:</b> <code>/grinch</code>\n\n\
          <blockquote>🕊️ <b>1 января 2027, 00:00:</b> новогодняя амнистия — все варны и временные ограничения обнулятся. <b>Баны остаются в силе.</b></blockquote>\n\
@@ -340,6 +346,44 @@ pub async fn post_next_riddle(bot: &Bot, db: &Database, chat_id: i64) -> Option<
     let riddle_id = db
         .allocate_grinch_riddle(chat_id, TOTAL_RIDDLES as u32)
         .await?;
+    send_allocated_riddle(bot, db, chat_id, riddle_id, now, false).await
+}
+
+/// GOD MODE: выкладывает загадку немедленно, игнорируя расписание и кулдаун.
+/// `level = Some(5)` / `Some(6)` выбирает только загадки нужной сложности.
+pub async fn post_forced_riddle(
+    bot: &Bot,
+    db: &Database,
+    chat_id: i64,
+    level: Option<u8>,
+) -> Option<u32> {
+    let _guard = RIDDLE_POST_LOCK.lock().await;
+    let now = Utc::now().timestamp();
+    let riddle_id = match level {
+        Some(level) => {
+            let allowed: Vec<u32> = all_riddles()
+                .iter()
+                .filter(|riddle| riddle.level == level)
+                .map(|riddle| riddle.id)
+                .collect();
+            db.allocate_grinch_riddle_from(chat_id, &allowed).await?
+        }
+        None => {
+            db.allocate_grinch_riddle(chat_id, TOTAL_RIDDLES as u32)
+                .await?
+        }
+    };
+    send_allocated_riddle(bot, db, chat_id, riddle_id, now, true).await
+}
+
+async fn send_allocated_riddle(
+    bot: &Bot,
+    db: &Database,
+    chat_id: i64,
+    riddle_id: u32,
+    now: i64,
+    forced: bool,
+) -> Option<u32> {
     let riddle = riddle(riddle_id)?;
     let (points, coins) = reward_for(riddle.level);
 
@@ -362,6 +406,7 @@ pub async fn post_next_riddle(bot: &Bot, db: &Database, chat_id: i64) -> Option<
                     riddle_id: riddle.id,
                     created_at: now,
                     message_id: sent.id.0,
+                    forced,
                 },
                 now,
             )
@@ -524,7 +569,7 @@ pub async fn send_panel(
         .ok()
 }
 
-async fn send_announcement(bot: &Bot, db: &Database, chat_id: i64) -> bool {
+pub async fn send_announcement(bot: &Bot, db: &Database, chat_id: i64) -> bool {
     let keyboard = InlineKeyboardMarkup::new(vec![vec![
         InlineKeyboardButton::callback(
             "🧩 Получить первую загадку",
@@ -715,9 +760,9 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn bank_contains_exactly_300_unique_riddles() {
+    fn bank_contains_360_unique_riddles_and_hard_tiers() {
         let all = all_riddles();
-        assert_eq!(all.len(), 300);
+        assert_eq!(all.len(), 360);
         let mut ids = HashSet::new();
         let mut questions = HashSet::new();
         for (index, entry) in all.iter().enumerate() {
@@ -727,7 +772,7 @@ mod tests {
             assert!(!entry.q.trim().is_empty());
             assert!(!entry.a.is_empty());
             assert!(!entry.hint.trim().is_empty());
-            assert!((1..=3).contains(&entry.level));
+            assert!((1..=6).contains(&entry.level));
             assert!(
                 questions.insert(normalize_answer(&entry.q)),
                 "дубликат вопроса: {}",
@@ -735,6 +780,8 @@ mod tests {
             );
             assert_eq!(riddle(entry.id).map(|r| r.id), Some(entry.id));
         }
+        assert_eq!(all.iter().filter(|r| r.level == 5).count(), 30);
+        assert_eq!(all.iter().filter(|r| r.level == 6).count(), 30);
     }
 
     #[test]
@@ -798,7 +845,54 @@ mod tests {
         let (p1, c1) = reward_for(1);
         let (p2, c2) = reward_for(2);
         let (p3, c3) = reward_for(3);
-        assert!(p1 < p2 && p2 < p3);
-        assert!(c1 < c2 && c2 < c3);
+        let (p4, c4) = reward_for(4);
+        let (p5, c5) = reward_for(5);
+        let (p6, c6) = reward_for(6);
+        assert!(p1 < p2 && p2 < p3 && p3 < p4 && p4 < p5 && p5 < p6);
+        assert!(c1 < c2 && c2 < c3 && c3 < c4 && c4 < c5 && c5 < c6);
+        assert_eq!((p5, c5), (65, 650));
+        assert_eq!((p6, c6), (100, 1200));
+    }
+
+    #[tokio::test]
+    async fn forced_riddle_allocation_filters_by_level_and_cycles_the_pool() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "apex_grinch_hard_test_{}_{}.json",
+            std::process::id(),
+            nanos
+        ));
+        let path_str = path.to_string_lossy().to_string();
+        let db = Database::load_or_create(&path_str, 1, None);
+        let ids5: Vec<u32> = all_riddles()
+            .iter()
+            .filter(|r| r.level == 5)
+            .map(|r| r.id)
+            .collect();
+        let ids6: Vec<u32> = all_riddles()
+            .iter()
+            .filter(|r| r.level == 6)
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids5.len(), 30);
+        assert_eq!(ids6.len(), 30);
+
+        let mut seen5 = HashSet::new();
+        for _ in 0..30 {
+            let id = db.allocate_grinch_riddle_from(-999, &ids5).await.unwrap();
+            assert_eq!(riddle(id).unwrap().level, 5);
+            assert!(seen5.insert(id), "загадка уровня 5 не должна повторяться до круга");
+        }
+        // 31-й вызов начинает новый круг, но по-прежнему не выходит за уровень 5.
+        let again = db.allocate_grinch_riddle_from(-999, &ids5).await.unwrap();
+        assert_eq!(riddle(again).unwrap().level, 5);
+        let id6 = db.allocate_grinch_riddle_from(-999, &ids6).await.unwrap();
+        assert_eq!(riddle(id6).unwrap().level, 6);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(format!("{}.bak", path_str));
     }
 }

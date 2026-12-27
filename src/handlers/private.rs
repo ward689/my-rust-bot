@@ -1154,6 +1154,38 @@ pub async fn handle_private_message(
                 }
                 return show_chat_admin_panel(&bot, msg.chat.id, &db, &cfg, user_id, target_chat_id).await;
             }
+            PendingAction::WaitingForBirthdayUsername { target_chat_id } => {
+                return crate::birthdays::handle_pending_username(&bot, &msg, &db, text, target_chat_id).await;
+            }
+            PendingAction::WaitingForBirthdayDate {
+                target_chat_id,
+                target_uid,
+                target_name,
+                target_username,
+            } => {
+                return crate::birthdays::handle_pending_date(
+                    &bot,
+                    &msg,
+                    &db,
+                    text,
+                    target_chat_id,
+                    target_uid,
+                    &target_name,
+                    target_username.as_deref(),
+                )
+                .await;
+            }
+            PendingAction::WaitingForMarketPrice { target_chat_id, title_key } => {
+                return crate::market::handle_pending_price(
+                    &bot,
+                    &msg,
+                    &db,
+                    text,
+                    target_chat_id,
+                    &title_key,
+                )
+                .await;
+            }
             PendingAction::WaitingForAiTestPhrase { target_chat_id } => {
                 let test_text = text.trim();
                 if test_text.is_empty() {
@@ -1275,6 +1307,18 @@ pub async fn handle_private_message(
     }
 
     if crate::ideas::handle_private_command(&bot, &msg, &db).await? {
+        return Ok(());
+    }
+
+    // Админские AI-команды: /digest и /ask — только в ЛС и только для админов.
+    if crate::admin_ai::handle_private_admin_command(&bot, &msg, &db, &cfg, &http_client, text).await {
+        return Ok(());
+    }
+    // Публичные ЛС-команды: профиль и маркет.
+    if crate::market::handle_market_command(&bot, &msg, &db, &cfg).await {
+        return Ok(());
+    }
+    if crate::profile::handle_profile_command(&bot, &msg, &db, &cfg).await {
         return Ok(());
     }
 
@@ -1598,6 +1642,9 @@ pub async fn handle_private_message(
             ╭ ⚡ <b>Команды в ЛС:</b>\n\
             ├ 🎛️ <code>/menu</code> или <code>/panel</code> — интерактивный пульт\n\
             ├ 🔒 <code>/lock</code> — блокировка пульта до нового ввода пароля\n\
+            ├ 📊 <code>/digest [chat_id|all]</code> — AI-дайджест за сутки\n\
+            ├ 🤖 <code>/ask вопрос</code> — AI-ассистент по статистике и модерации\n\
+            ├ 👤 <code>/profile</code> и <code>/market</code> — профиль и маркет\n\
             ╰ 📢 <code>/broadcast [текст]</code> — рассылка во все чаты сети";
         let _ = bot.send_message_auto(msg.chat.id, help_text).parse_mode(ParseMode::Html).await;
     } else {

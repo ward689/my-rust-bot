@@ -1,18 +1,26 @@
 mod advent;
+mod admin_ai;
+mod ai_accuracy;
 mod auto_delete;
+mod birthdays;
 mod casino;
 mod child_safety;
 mod config;
 mod ideas;
 mod db;
 mod deobfuscate;
+mod events;
 mod games;
 mod grinch;
 mod groq;
 mod handlers;
 mod kino;
 mod logger;
+mod market;
 mod parser;
+mod profile;
+mod reputation;
+mod safelink;
 mod snowshop;
 mod translator;
 mod winter;
@@ -124,6 +132,10 @@ async fn async_main() {
         teloxide::types::BotCommand::new("start", "Старт"),
         teloxide::types::BotCommand::new("help", "Помощь"),
         teloxide::types::BotCommand::new("translate", "Переводчик"),
+        teloxide::types::BotCommand::new("profile", "Профиль"),
+        teloxide::types::BotCommand::new("event", "События"),
+        teloxide::types::BotCommand::new("market", "Маркет титулов"),
+        teloxide::types::BotCommand::new("thanks", "Спасибо"),
         teloxide::types::BotCommand::new("casino", "Казино"),
         teloxide::types::BotCommand::new("advent", "Адвент"),
         teloxide::types::BotCommand::new("shop", "Магазин"),
@@ -331,6 +343,11 @@ async fn async_main() {
             }
         }
     });
+
+    // 📅 Apex Events: напоминания за час до события.
+    tokio::spawn(crate::events::run_scheduler(bot.clone(), db.clone()));
+    // 🎂 Дни рождения: утренние поздравления и награды.
+    tokio::spawn(crate::birthdays::run_scheduler(bot.clone(), db.clone()));
 
     let handler = dptree::entry()
         .branch(

@@ -284,6 +284,24 @@ pub async fn handle_callback_query(
         return crate::casino::handle_callback(bot, q, db, cfg, data).await;
     }
 
+    if data.starts_with("event_")
+        && crate::events::handle_callback(&bot, &q, &db, &cfg, &data).await
+    {
+        return Ok(());
+    }
+
+    if data.starts_with("market_")
+        && crate::market::handle_callback(&bot, &q, &db, &cfg, &data).await
+    {
+        return Ok(());
+    }
+
+    if data.starts_with("admin_birthday")
+        && crate::birthdays::handle_callback(&bot, &q, &db, &cfg, &data).await
+    {
+        return Ok(());
+    }
+
     // ⚠️ Двухшаговое подтверждение опасных действий админ-панели.
     if let Some(rest) = data.strip_prefix("admin_confirm_req_") {
         if let Some((action, cid_s)) = rest.split_once('_') {

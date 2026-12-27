@@ -157,6 +157,17 @@ pub enum PendingAction {
     WaitingForAiWhitelistWords { target_chat_id: i64 },
     WaitingForAiFaq { target_chat_id: i64 },
     WaitingForGlobalBanTarget { target_chat_id: i64 },
+    WaitingForBirthdayUsername { target_chat_id: i64 },
+    WaitingForBirthdayDate {
+        target_chat_id: i64,
+        target_uid: u64,
+        target_name: String,
+        target_username: Option<String>,
+    },
+    WaitingForMarketPrice {
+        target_chat_id: i64,
+        title_key: String,
+    },
     WaitingForIdeaText { category: String },
     WaitingForIdeaReply { idea_id: String },
 }
@@ -233,6 +244,73 @@ pub struct CrashRound {
     pub crash_multiplier: f64,
     pub finished_at_ms: Option<i64>,
     pub bets: HashMap<u64, CrashBet>,
+}
+
+/// Участник события Apex Events.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EventRsvp {
+    pub user_id: u64,
+    pub display_name: String,
+    pub username: Option<String>,
+    /// "go" | "maybe" | "no"
+    pub status: String,
+    pub updated_at: i64,
+}
+
+/// Событие/встреча, созданная администратором чата.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChatEvent {
+    pub id: String,
+    pub chat_id: i64,
+    pub title: String,
+    pub description: String,
+    pub location: String,
+    pub starts_at: i64,
+    pub created_by: u64,
+    pub created_at: i64,
+    pub message_id: i32,
+    #[serde(default)]
+    pub rsvps: HashMap<u64, EventRsvp>,
+    #[serde(default)]
+    pub reminded_1h: bool,
+}
+
+/// День рождения, зарегистрированный администратором в панели.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BirthdayEntry {
+    pub chat_id: i64,
+    pub user_id: u64,
+    pub username: Option<String>,
+    pub display_name: String,
+    pub day: u8,
+    pub month: u8,
+    pub year: Option<i32>,
+    pub added_by: u64,
+    pub added_at: i64,
+}
+
+/// Лот Apex Market: продажа зимнего титула за коины.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MarketListing {
+    pub id: String,
+    pub chat_id: i64,
+    pub seller_id: u64,
+    pub seller_name: String,
+    pub seller_username: Option<String>,
+    pub title_key: String,
+    pub price: i64,
+    pub created_at: i64,
+}
+
+/// Подтверждённый админом случай, который ИИ пропустил. Используется
+/// как осторожный положительный пример в промпте.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiMissedExample {
+    pub text: String,
+    pub chat_id: i64,
+    pub note: String,
+    pub added_at: i64,
+    pub added_by: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -714,6 +792,32 @@ pub struct AppData {
     pub advent_claimed: HashMap<u64, Vec<u8>>,
     #[serde(default)]
     pub advent_grand_claimed: HashSet<u64>,
+    #[serde(default)]
+    pub events: HashMap<String, ChatEvent>,
+    #[serde(default)]
+    pub birthdays: HashMap<String, BirthdayEntry>,
+    #[serde(default)]
+    pub birthday_greeted: HashSet<String>,
+    #[serde(default)]
+    pub market_listings: HashMap<String, MarketListing>,
+    #[serde(default)]
+    pub reputation: HashMap<u64, i64>,
+    #[serde(default)]
+    pub thanks_last: HashMap<String, i64>,
+    #[serde(default)]
+    pub thanks_given_day: HashMap<String, u32>,
+    #[serde(default)]
+    pub ai_missed_examples: Vec<AiMissedExample>,
+    #[serde(default)]
+    pub stats_reports_today: HashMap<i64, u32>,
+    #[serde(default)]
+    pub stats_mutes_today: HashMap<i64, u32>,
+    #[serde(default)]
+    pub stats_warns_today: HashMap<i64, u32>,
+    #[serde(default)]
+    pub stats_active_today: HashMap<String, u32>,
+    #[serde(default)]
+    pub stats_day: String,
 }
 
 fn default_ai_mem_limit() -> usize {
@@ -860,13 +964,48 @@ impl Default for AppData {
             grinch_amnesty_2027_done: false,
             advent_claimed: HashMap::new(),
             advent_grand_claimed: HashSet::new(),
+            events: HashMap::new(),
+            birthdays: HashMap::new(),
+            birthday_greeted: HashSet::new(),
+            market_listings: HashMap::new(),
+            reputation: HashMap::new(),
+            thanks_last: HashMap::new(),
+            thanks_given_day: HashMap::new(),
+            ai_missed_examples: Vec::new(),
+            stats_reports_today: HashMap::new(),
+            stats_mutes_today: HashMap::new(),
+            stats_warns_today: HashMap::new(),
+            stats_active_today: HashMap::new(),
+            stats_day: String::new(),
         }
     }
 }
 
+/// Дневной ключ статистики по времени Израиля (UTC+2 зимой / UTC+3 летом).
+/// Для дневных счётчиков достаточно фиксированного UTC+2, как в ивентах.
+pub fn current_stats_day() -> String {
+    let tz = chrono::FixedOffset::east_opt(2 * 3600).expect("корректный UTC+2");
+    chrono::Utc::now().with_timezone(&tz).format("%Y-%m-%d").to_string()
+}
+
+fn ensure_stats_day(data: &mut AppData) {
+    let today = current_stats_day();
+    if data.stats_day == today {
+        return;
+    }
+    data.stats_day = today;
+    data.stats_messages_today.clear();
+    data.stats_spam_deleted.clear();
+    data.stats_voices_transcribed.clear();
+    data.stats_reports_today.clear();
+    data.stats_mutes_today.clear();
+    data.stats_warns_today.clear();
+    data.stats_active_today.clear();
+}
+
 #[derive(Clone)]
 pub struct Database {
-    data: Arc<RwLock<AppData>>,
+    pub(crate) data: Arc<RwLock<AppData>>,
     file_path: String,
 }
 
@@ -1327,6 +1466,7 @@ impl Database {
     pub async fn add_warn(&self, user_id: u64, chat_id: i64, reason: String) -> u32 {
         let key = format!("{}_{}", user_id, chat_id);
         let mut guard = self.data.write().await;
+        ensure_stats_day(&mut guard);
         let entry = guard.warns.entry(key).or_insert_with(|| WarnRecord {
             user_id,
             chat_id,
@@ -1336,6 +1476,7 @@ impl Database {
         entry.count += 1;
         entry.reasons.push(reason);
         let count = entry.count;
+        *guard.stats_warns_today.entry(chat_id).or_insert(0) += 1;
         drop(guard);
         self.save().await;
         count
@@ -1758,12 +1899,17 @@ impl Database {
     }
 
     // User Activity & Dossier tracking
-    pub async fn track_user_activity(&self, user_id: u64) {
+    pub async fn track_user_activity(&self, user_id: u64, chat_id: i64) {
         let now = chrono::Utc::now().timestamp();
         let mut guard = self.data.write().await;
+        ensure_stats_day(&mut guard);
         guard.user_first_seen.entry(user_id).or_insert(now);
         let count = guard.user_message_count.entry(user_id).or_insert(0);
         *count = count.saturating_add(1);
+        *guard
+            .stats_active_today
+            .entry(format!("{}:{}", chat_id, user_id))
+            .or_insert(0) += 1;
     }
 
     pub async fn get_user_dossier(&self, user_id: u64, chat_id: i64) -> (i64, u32, u32, bool) {
@@ -2028,8 +2174,10 @@ impl Database {
     // Active mutes tracking for Admin Panel "Штрафбат"
     pub async fn record_mute(&self, chat_id: i64, user_id: u64, user_name: &str, until_ts: i64) {
         let mut guard = self.data.write().await;
+        ensure_stats_day(&mut guard);
         let key = format!("{}_{}", chat_id, user_id);
         guard.active_mutes.insert(key, (user_name.to_string(), until_ts));
+        *guard.stats_mutes_today.entry(chat_id).or_insert(0) += 1;
         drop(guard);
         self.save().await;
     }
@@ -2099,25 +2247,57 @@ impl Database {
     // Real-time Chat Stats
     pub async fn inc_stat_message(&self, chat_id: i64) {
         let mut guard = self.data.write().await;
+        ensure_stats_day(&mut guard);
         *guard.stats_messages_today.entry(chat_id).or_insert(0) += 1;
     }
 
     pub async fn inc_stat_spam(&self, chat_id: i64) {
         let mut guard = self.data.write().await;
+        ensure_stats_day(&mut guard);
         *guard.stats_spam_deleted.entry(chat_id).or_insert(0) += 1;
     }
 
     pub async fn inc_stat_voice(&self, chat_id: i64) {
         let mut guard = self.data.write().await;
+        ensure_stats_day(&mut guard);
         *guard.stats_voices_transcribed.entry(chat_id).or_insert(0) += 1;
+    }
+
+    pub async fn inc_stat_report(&self, chat_id: i64) {
+        let mut guard = self.data.write().await;
+        ensure_stats_day(&mut guard);
+        *guard.stats_reports_today.entry(chat_id).or_insert(0) += 1;
     }
 
     pub async fn get_chat_stats(&self, chat_id: i64) -> (u32, u32, u32) {
         let guard = self.data.read().await;
+        if guard.stats_day != current_stats_day() {
+            return (0, 0, 0);
+        }
         let msgs = guard.stats_messages_today.get(&chat_id).copied().unwrap_or(0);
         let spams = guard.stats_spam_deleted.get(&chat_id).copied().unwrap_or(0);
         let voices = guard.stats_voices_transcribed.get(&chat_id).copied().unwrap_or(0);
         (msgs, spams, voices)
+    }
+
+    /// Топ активности за текущие сутки (по числу сообщений в чате).
+    pub async fn get_top_active_today(&self, chat_id: i64, limit: usize) -> Vec<(u64, u32)> {
+        let guard = self.data.read().await;
+        if guard.stats_day != current_stats_day() {
+            return Vec::new();
+        }
+        let prefix = format!("{}:", chat_id);
+        let mut out: Vec<(u64, u32)> = guard
+            .stats_active_today
+            .iter()
+            .filter_map(|(key, &count)| {
+                let uid = key.strip_prefix(&prefix)?.parse::<u64>().ok()?;
+                Some((uid, count))
+            })
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(limit);
+        out
     }
 
     // Shield of the Creator (Immunity)
@@ -3396,15 +3576,90 @@ impl Database {
 
     pub async fn get_ai_feedback_examples(&self) -> Vec<(String, bool, String)> {
         let d = self.data.read().await;
-        d.ai_feedback_examples
+        let mut out: Vec<(String, bool, String)> = d
+            .ai_feedback_examples
             .iter()
             .rev()
             // Положительные старые примеры слишком часто оказывались
             // ошибочными («Сука», «педофил», «Мефедрон» и т.п.).
-            // В промпт идут только отклонённые ложные срабатывания.
+            // В промпт идут только отклонённые ложные срабатывания;
+            // новые подтверждённые пропуски берутся отдельно ниже.
             .filter(|e| !e.is_violation)
-            .take(25)
+            .take(15)
             .map(|e| (e.text.clone(), e.is_violation, e.note.clone()))
+            .collect();
+        out.extend(
+            d.ai_missed_examples
+                .iter()
+                .rev()
+                .take(15)
+                .map(|e| {
+                    (
+                        e.text.clone(),
+                        true,
+                        format!("Подтверждённый пропуск ИИ: {}", e.note),
+                    )
+                }),
+        );
+        out
+    }
+
+    /// Сохраняет подтверждённый админом пропуск ИИ (идёт в промпт как
+    /// положительный пример, но только последние 15 штук).
+    pub async fn add_ai_missed_example(
+        &self,
+        chat_id: i64,
+        text: &str,
+        note: &str,
+        added_by: u64,
+    ) -> bool {
+        let clean = text.trim().chars().take(600).collect::<String>();
+        if clean.is_empty() {
+            return false;
+        }
+        let added = {
+            let mut d = self.data.write().await;
+            d.ai_missed_examples
+                .retain(|e| !(e.chat_id == chat_id && e.text == clean));
+            d.ai_missed_examples.push(AiMissedExample {
+                text: clean,
+                chat_id,
+                note: note.trim().chars().take(200).collect(),
+                added_at: chrono::Utc::now().timestamp(),
+                added_by,
+            });
+            if d.ai_missed_examples.len() > 100 {
+                let extra = d.ai_missed_examples.len() - 100;
+                d.ai_missed_examples.drain(0..extra);
+            }
+            true
+        };
+        if added {
+            self.save().await;
+        }
+        added
+    }
+
+    pub async fn get_ai_missed_examples(&self, limit: usize) -> Vec<AiMissedExample> {
+        let d = self.data.read().await;
+        d.ai_missed_examples
+            .iter()
+            .rev()
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    pub async fn get_ai_missed_for_chat_since(
+        &self,
+        chat_id: i64,
+        since: i64,
+    ) -> Vec<AiMissedExample> {
+        let d = self.data.read().await;
+        d.ai_missed_examples
+            .iter()
+            .filter(|e| e.chat_id == chat_id && e.added_at >= since)
+            .cloned()
             .collect()
     }
 

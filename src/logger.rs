@@ -233,6 +233,39 @@ pub async fn log_ai_detection(bot: &Bot, log_channel: i64, entry: AiLogEntry<'_>
     send_log_card(bot, log_channel, text, kb).await;
 }
 
+/// Карточка для случаев, которые ИИ пропустил, а администратор отметил
+/// командой `/ai_missed`. Уходит в лог-канал для истории и обучения.
+pub async fn log_ai_missed(
+    bot: &Bot,
+    log_channel: i64,
+    chat_title: &str,
+    reporter_html: &str,
+    message_text: &str,
+    note: &str,
+) {
+    let ts = now_local_str();
+    let quote = format_quote(message_text, 500);
+    let note_html = if note.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n<b>Пометка админа:</b> <i>{}</i>", html_escape(note.trim()))
+    };
+    let text = format!(
+        "<b>🔎 APEX // ПОДТВЕРЖДЁННЫЙ ПРОПУСК ИИ</b>\n\
+        <code>───────────────────────</code>\n\
+        <b>Чат:</b> <code>{}</code>\n\
+        <b>Отметил:</b> {}\n\
+        <b>Время:</b> <code>{}</code>{}\n\n\
+        <b>Сообщение, которое ИИ пропустил:</b>\n{}",
+        html_escape(chat_title),
+        reporter_html,
+        ts,
+        note_html,
+        quote
+    );
+    send_log_card(bot, log_channel, text, None).await;
+}
+
 pub struct SevereLogEntry<'a> {
     pub case_id: &'a str,
     pub chat_id: i64,

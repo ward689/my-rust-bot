@@ -94,7 +94,7 @@ pub async fn handle_group_message(
     // 0. Record any user seen in message
     if let Some(user) = msg.from.as_ref() {
         db.record_user(user.id.0, user.username.as_deref()).await;
-        db.track_user_activity(user.id.0).await;
+    db.track_user_activity(user.id.0, chat_id).await;
         db.record_user_activity(user.id.0, user.username.as_deref(), &user.first_name).await;
         if !user.is_bot {
             static COIN_COOLDOWN: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, i64>>> = std::sync::OnceLock::new();
@@ -210,6 +210,27 @@ pub async fn handle_group_message(
                 }
                 return Ok(());
             }
+        }
+    }
+
+    if let Some(from_user) = msg.from.as_ref() {
+        if !from_user.is_bot {
+            if crate::ai_accuracy::handle_ai_missed_command(&bot, &msg, &db, &cfg).await {
+                return Ok(());
+            }
+            if crate::events::handle_event_command(&bot, &msg, &db, &cfg).await {
+                return Ok(());
+            }
+            if crate::market::handle_market_command(&bot, &msg, &db, &cfg).await {
+                return Ok(());
+            }
+            if crate::profile::handle_profile_command(&bot, &msg, &db, &cfg).await {
+                return Ok(());
+            }
+            if crate::reputation::handle_thanks_command(&bot, &msg, &db, &cfg).await {
+                return Ok(());
+            }
+            crate::safelink::check_message_links(&bot, &msg, &db, &cfg).await;
         }
     }
 
@@ -1237,7 +1258,6 @@ pub async fn handle_group_message(
                                     db.inc_stat_voice(chat_id).await;
                                     if !transcript.trim().is_empty() {
                                         let check_text = if chat.deobfuscate { normalize_text(&transcript) } else { transcript.clone() };
-                                        let min_conf = groq::confidence_threshold(chat.ai_sensitivity);
                                         let ai_prov = db.get_ai_provider().await;
                                         let local_mdl = db.get_local_ai_model().await;
                                         let reply_quote = msg.reply_to_message().and_then(|r| r.text().or_else(|| r.caption()));
@@ -1268,7 +1288,8 @@ pub async fn handle_group_message(
                                             let enough_confidence = if crate::child_safety::is_csam_severity(&verdict.severity) {
                                                 verdict.confidence >= 0.55
                                             } else {
-                                                verdict.confidence >= min_conf
+                                                verdict.confidence
+                                                    >= groq::category_threshold(&verdict.severity, chat.ai_sensitivity)
                                             };
                                             let voice_meta = ExtractedMessageMeta::default();
                                             let voice_allowed = evaluate_ai_verdict_with_chat_tuning(
@@ -2694,6 +2715,7 @@ pub async fn handle_report_command(
 ) -> ResponseResult<()> {
     let chat_id = msg.chat.id.0;
     let chat_title = msg.chat.title().unwrap_or("Чат");
+    db.inc_stat_report(chat_id).await;
 
     let (target_uid, target_name, target_username, target_mid, reported_text) = if let Some(reply) = msg.reply_to_message() {
         let (uid, name, uname) = if let Some(u) = reply.from.as_ref() {
@@ -2840,11 +2862,11 @@ pub fn render_help_main_text(name: &str) -> String {
         <blockquote>👋 Привет, <b>{}</b>!\n\
         <b>Апекс</b> — единый хаб нейро-модерации, круглосуточного войс-медиа, экономики и мини-игр.</blockquote>\n\
          ╭ ✨ <b>Разделы справочника:</b>\n\
-         ├ 👥 <b>Участникам</b> — музыка, кино, казино, игры, дуэли\n\
+         ├ 👥 <b>Участникам</b> — профиль, репутация, события, маркет, казино, игры\n\
          ├ 🎰 <b>Казино 2.0</b> — /casino: слоты 3×3 и Crash\n\
          ├ 🌍 <b>Переводчик</b> — /tr ru · en · he и любой язык\n\
          ├ 💡 <b>Идеи и жалобы</b> — /idea в ЛС боту, увидит только владелец\n\
-         ├ 🛡️ <b>Админам</b> — санкции, роли, ИИ-щит, вайтлисты\n\
+         ├ 🛡️ <b>Админам</b> — санкции, роли, дни рождения, ИИ-щит, /digest и /ask в ЛС\n\
         ├ 🚨 <b>Вызов SOS</b> — жалоба через <code>!админ</code> в 1 клик\n\
         ╰ 🛒 <b>Магазин Stars</b> — неприкасаемость, инвайты, разбан\n\n\
         👇 <i>Выберите категорию на кнопках ниже:</i>",
@@ -2861,7 +2883,7 @@ pub fn render_start_short_text(name: &str) -> String {
 
 pub fn render_help_short_text() -> String {
     "💠 <b>Apex · помощь</b>\n\n\
-     <code>/start</code> · <code>/help</code> · <code>/casino</code> · <code>/advent</code> · <code>/shop</code> · <code>/snowshop</code> · <code>/grinch</code> · <code>/santa</code> · <code>/game</code>\n\n\
+     <code>/start</code> · <code>/help</code> · <code>/profile</code> · <code>/event</code> · <code>/market</code> · <code>/thanks</code> · <code>/casino</code> · <code>/advent</code> · <code>/shop</code> · <code>/snowshop</code> · <code>/grinch</code> · <code>/santa</code> · <code>/game</code>\n\n\
      🌍 <b>Переводчик:</b> ответь на сообщение и напиши\n\
      <code>/tr ru</code> — русский · <code>/tr en</code> — English · <code>/tr he</code> — עברית.\n\
      Любой язык: <code>/tr fr</code>, <code>/tr de</code>, <code>/tr ar</code>… или название — <code>/tr French</code>.\n\
@@ -2914,6 +2936,11 @@ pub fn render_help_users_text() -> String {
     • Напиши боту в ЛС <code>/idea</code> — выбери тип: идея, баг, жалоба, другое.\n\
     • Можно сразу: <code>/idea текст</code> или <code>/bug описание</code>.\n\
     • Обращение увидит только владелец Apex и сможет ответить тебе в ЛС.</blockquote>\n\
+    <blockquote>⭐ <b>Профиль, репутация, события и маркет</b>\n\
+    • <code>/profile</code> (или <code>/профиль</code>) — уровень, статистика и достижения.\n\
+    • <code>/thanks @user</code> или ответом на сообщение — сказать спасибо и поднять репутацию.\n\
+    • <code>/event</code> — события и встречи чата: карточка с «Пойду / Может быть / Не смогу».\n\
+    • <code>/market</code> — маркет зимних титулов за коины.</blockquote>\n\
     ⚡ <b>Экстренный вызов:</b> <code>!админ</code> или <code>/report</code> <i>(в reply)</i>".to_string()
 }
 
@@ -2937,6 +2964,11 @@ pub fn render_help_admins_text() -> String {
     • <code>+канал</code> / <code>-канал</code> / <code>/whitechannels</code> — белый список каналов\n\
     • 💡 <i>В ЛС боту: перешлите пост из канала — добавит с именем мгновенно!</i>\n\
     • <code>апекс реклама @user</code> / <code>снять</code> / <code>список</code></blockquote>\n\
+    <blockquote>🤖 <b>AI-инструменты (только в ЛС боту)</b>\n\
+    • <code>/digest [chat_id|all]</code> — дайджест событий и модерации за сутки.\n\
+    • <code>/ask вопрос</code> — вопрос по статистике и сводкам чата.\n\
+    • <code>/ai_missed [пометка]</code> — ответом на сообщение, которое ИИ пропустил.\n\
+    • 🎂 <b>Дни рождения</b> — в панели администрации → «Участники» (только админы).</blockquote>\n\
     ⚡ <b>Пульт:</b> <code>/settings</code> · <code>апекс анонс [время] [текст]</code> · <code>апекс радио</code>".to_string()
 }
 
@@ -3208,6 +3240,9 @@ pub fn build_group_admin_keyboard(
                             InlineKeyboardButton::callback("🎖 Выдать титул", format!("admin_act_givetitle_{}", chat_id)),
                         ]);
                     }
+                    rows.push(vec![
+                        InlineKeyboardButton::callback("🎂 Дни рождения", format!("admin_birthdays_{}", chat_id)),
+                    ]);
                     let voice_btn = if is_voice_muted {
                         InlineKeyboardButton::callback("🔊 Разглушить войс", format!("admin_act_unmutevoice_{}", chat_id))
                     } else {
@@ -7199,14 +7234,16 @@ fn contains_explicit_nsfw_evidence(lower: &str) -> bool {
     }
     let sexual_word = [
         "порн", "секс", "сиськ", "член", "пизд", "вагин", "голый", "голая",
-        "голые", "голую", "минет", "оргазм", "мастурб", "трах", "18+",
+        "голые", "голую", "минет", "оргазм", "мастурб", "трах", "18+", "интим",
+        "эрот", "переспать",
     ]
     .iter()
     .any(|stem| lower.contains(stem));
     let action = [
         "скинь", "дай", "покажи", "пришли", "кинь", "хочешь", "посмотреть", "видео",
         "фото", "услуг", "предлага", "продам", "куплю", "ищу", "закажи", "найди",
-        "контент", "сайт", "канал", "бот", "ссылк",
+        "контент", "сайт", "канал", "бот", "ссылк", "смотреть", "видос", "ролик",
+        "стрим", "займемся", "займёмся", "продаю", "сниму",
     ]
     .iter()
     .any(|stem| lower.contains(stem));
@@ -7217,6 +7254,16 @@ fn contains_explicit_nsfw_evidence(lower: &str) -> bool {
 /// «адрес» без запроса личных данных сюда не попадают.
 fn contains_doxing_evidence(lower: &str) -> bool {
     if has_phone_like_number(lower) || has_email_like(lower) {
+        return true;
+    }
+    let has_street = [
+        "ул.", "улица", "улицу", "проспект", "переулок", "бульвар", "шоссе", "проезд",
+        "квартира", "кв.", "подъезд", "дом ",
+    ]
+    .iter()
+    .any(|stem| lower.contains(stem));
+    let has_digit = lower.chars().any(|c| c.is_ascii_digit());
+    if has_street && has_digit {
         return true;
     }
     const MARKERS: &[&str] = &[
@@ -7232,6 +7279,10 @@ fn contains_doxing_evidence(lower: &str) -> bool {
         "скинь телефон", "дай телефон", "покажи телефон", "живу по адресу",
         "проживает по адресу", "скинь личные данные", "дай личные данные",
         "его паспорт", "её паспорт", "ее паспорт",
+        "живет по", "живёт по", "живет на", "живёт на", "проживает по",
+        "проживает на", "адрес:", "адрес -", "адрес —", "прописка", "прописку",
+        "номер квартиры", "номер авто", "номер тачки", "гос номер", "фио",
+        "дата рождения",
     ];
     MARKERS.iter().any(|marker| lower.contains(marker))
 }
@@ -7248,6 +7299,9 @@ fn contains_sexism_evidence(lower: &str) -> bool {
         "женщина должна сидеть дома", "женщины должны рожать", "бабы дуры",
         "бабы тупые", "women belong in the kitchen", "all women are stupid",
         "all men are", "women are inferior",
+        "место бабы", "место женщины", "место девушки", "женщины должны",
+        "бабы должны", "мужики должны", "мужчины должны", "бабы глуп",
+        "женщины туп", "все девушки", "все бабы", "женщины место", "бабам место",
     ];
     if PHRASES.iter().any(|phrase| lower.contains(phrase)) {
         return true;
@@ -7259,11 +7313,12 @@ fn contains_sexism_evidence(lower: &str) -> bool {
     .any(|stem| lower.contains(stem));
     let has_degrading = [
         "дур", "туп", "глуп", "козл", "придурк", "хуже", "низш", "не человек",
-        "молч", "кухн", "рож", "подчиня", "место",
+        "молч", "кухн", "рож", "подчиня", "место", "должн", "обяз", "обслуж",
+        "слаб", "прислуж", "второсорт", "тварь", "мраз", "шлюх", "ненавиж", "униж",
     ]
     .iter()
     .any(|stem| lower.contains(stem));
-    let has_generalization = ["все ", "кажд", "должн", "не человек"]
+    let has_generalization = ["все ", "вся ", "кажд", "должн", "должен", "должна", "должны", "обяз", "не человек", "место"]
         .iter()
         .any(|stem| lower.contains(stem));
     has_gender && has_degrading && has_generalization
@@ -7298,6 +7353,7 @@ pub fn is_obviously_safe_chat_chatter(text: &str, meta: &ExtractedMessageMeta) -
         || contains_explicit_drug_stem(&low)
         || contains_explicit_nazi_or_violence_stem(&low)
         || contains_child_safety_stem(&low)
+        || crate::groq::has_moderation_risk_cue(&low)
     {
         return false;
     }
@@ -7342,7 +7398,7 @@ fn should_apply_ai_verdict_inner(
     has_custom_rules: bool,
     cat_mode: &str,
 ) -> bool {
-    let min_conf = groq::confidence_threshold(sensitivity);
+    let min_conf = groq::category_threshold(&verdict.severity, sensitivity);
     let text_low = cleaned_text.to_lowercase();
     // Для csam порог ниже: это не автоматическая санкция, а сигнал владельцу
     // на подтверждение в лог-канале. Ложный сигнал безопасен и отклоняется.
@@ -9390,6 +9446,14 @@ mod tests {
             false,
             2,
         ));
+        assert!(should_apply_ai_verdict(
+            &dox,
+            "он живет на улице Ленина 5",
+            &empty,
+            false,
+            false,
+            2,
+        ));
 
         let sexism = groq::AiVerdict {
             violation: true,
@@ -9406,6 +9470,15 @@ mod tests {
             false,
             2,
         ));
+        assert!(should_apply_ai_verdict(
+            &sexism,
+            "бабы должны сидеть дома",
+            &empty,
+            false,
+            false,
+            2,
+        ));
+        assert!(!should_apply_ai_verdict(&sexism, "мужики, кто в баню?", &empty, false, false, 2));
 
         let nsfw = groq::AiVerdict {
             violation: true,
@@ -9422,6 +9495,7 @@ mod tests {
             false,
             2,
         ));
+        assert!(should_apply_ai_verdict(&nsfw, "скинь интим", &empty, false, false, 2));
     }
 
     #[test]

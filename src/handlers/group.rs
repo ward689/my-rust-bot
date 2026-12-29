@@ -455,6 +455,19 @@ pub async fn handle_group_message(
     let is_shield_user = if let Some(u) = msg.from.as_ref() { db.is_shield_user(u.id.0).await } else { false };
     let v_settings = db.get_vision_settings().await;
     if v_settings.enabled && !is_purge {
+        // Альбом обрабатываем как одно сообщение: если один кадр уже признан
+        // нарушением, остальные кадры не ждут отдельного вердикта ИИ.
+        let album_key = msg
+            .media_group_id()
+            .map(|group_id| (chat_id, group_id.to_string()));
+        if let Some((album_chat_id, album_group_id)) = album_key.as_ref() {
+            let (already_flagged, _) =
+                register_vision_album_message(*album_chat_id, album_group_id, msg.id.0);
+            if already_flagged {
+                let _ = bot.delete_message(msg.chat.id, msg.id).await;
+                return Ok(());
+            }
+        }
         let mut target_file_id: Option<String> = None;
         let mut media_desc: Option<&str> = None;
         let mut media_cache_key: Option<String> = None;
@@ -538,6 +551,7 @@ pub async fn handle_group_message(
             let is_owner_sender = from_uid.map(|u| u.0 == 7823802800).unwrap_or(false);
             let action_policy = v_settings.action.clone();
             let cache_key_c = media_cache_key.clone();
+            let album_key_c = album_key.clone();
             let cap_c = msg.caption().unwrap_or("").trim().to_string();
             let btns_c = extract_message_meta(&msg).button_labels;
             let mut ctx_parts = Vec::new();
@@ -652,8 +666,22 @@ pub async fn handle_group_message(
                                             || reason_low.contains("скам")
                                             || reason_low.contains("реклам"))
                                         && !["порн", "генитал", "обнаж", "интим", "расчлен", "кров", "суицид"].iter().any(|k| reason_low.contains(k));
+                                    // 18+ Vision: активным/доверенным пользователям
+                                    // нельзя давать порог 0.98 на порнографию — иначе
+                                    // один кадр из альбома удаляется, а остальные нет.
+                                    let adult_visual = verdict.severity == "delete_only"
+                                        && [
+                                            "порн", "18+", "секс", "эрот", "интим", "нюд",
+                                            "наг", "обнаж", "гола", "голый", "полов", "оральн",
+                                            "минет", "груд", "ягод", "непристой", "откровен",
+                                            "пошл", "взросл", "разврат",
+                                        ]
+                                        .iter()
+                                        .any(|k| reason_low.contains(k));
                                     let min_vis_conf = if crate::child_safety::is_csam_severity(&verdict.severity) {
                                         0.55
+                                    } else if adult_visual {
+                                        0.82
                                     } else if is_trusted_vis || trust_vis >= 85 {
                                         0.98
                                     } else if is_severe_ai_verdict(&verdict.severity) {
@@ -684,8 +712,30 @@ pub async fn handle_group_message(
                                         return;
                                     }
                                     if verdict.violation && !cat_off && !is_screenshot_hallucination && verdict.confidence >= min_vis_conf {
+                                        // Один плохой кадр = удаляем весь альбом.
+                                        // Это также закрывает случай, когда остальные кадры
+                                        // ИИ оценил как безопасные по отдельности.
+                                        let album_ids = if let Some((album_chat, album_group)) = album_key_c.as_ref() {
+                                            let (first, ids) = mark_vision_album_violation(
+                                                *album_chat,
+                                                album_group,
+                                                msg_id.0,
+                                            );
+                                            if !first {
+                                                // Альбом уже обработан другим кадром.
+                                                let _ = bot_c.delete_message(cid, msg_id).await;
+                                                return;
+                                            }
+                                            ids
+                                        } else {
+                                            vec![msg_id.0]
+                                        };
                                         db_c.inc_vision_blocked().await;
-                                        let _ = bot_c.delete_message(cid, msg_id).await;
+                                        for id in album_ids {
+                                            let _ = bot_c
+                                                .delete_message(cid, teloxide::types::MessageId(id))
+                                                .await;
+                                        }
 
                                         let mut mute_applied = false;
                                         let mut action_taken_str = "Удаление медиафайла".to_string();
@@ -6455,6 +6505,67 @@ pub fn check_for_illegal_drugs(text: &str) -> bool {
 
 static VISION_CLEAN_CACHE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static VISION_COOLDOWN_UNTIL: AtomicI64 = AtomicI64::new(0);
+static VISION_ALBUM_STATE: OnceLock<Mutex<HashMap<(i64, String), VisionAlbumState>>> = OnceLock::new();
+
+/// Короткая память об альбоме: если один кадр признан нарушением, удаляем
+/// весь альбом и не даём остальным кадрам пройти по отдельности.
+#[derive(Clone, Default)]
+struct VisionAlbumState {
+    message_ids: Vec<i32>,
+    flagged: bool,
+    updated_at: i64,
+}
+
+const VISION_ALBUM_TTL_SECS: i64 = 600;
+
+fn vision_album_state() -> &'static Mutex<HashMap<(i64, String), VisionAlbumState>> {
+    VISION_ALBUM_STATE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn register_vision_album_message(
+    chat_id: i64,
+    group_id: &str,
+    message_id: i32,
+) -> (bool, Vec<i32>) {
+    let now = Utc::now().timestamp();
+    let mut map = match vision_album_state().lock() {
+        Ok(g) => g,
+        Err(_) => return (false, vec![message_id]),
+    };
+    map.retain(|_, state| now - state.updated_at <= VISION_ALBUM_TTL_SECS);
+    let entry = map
+        .entry((chat_id, group_id.to_string()))
+        .or_default();
+    if !entry.message_ids.contains(&message_id) {
+        entry.message_ids.push(message_id);
+    }
+    entry.updated_at = now;
+    (entry.flagged, entry.message_ids.clone())
+}
+
+/// Возвращает `(первый_флаг, все_известные_id_альбома)`.
+fn mark_vision_album_violation(
+    chat_id: i64,
+    group_id: &str,
+    message_id: i32,
+) -> (bool, Vec<i32>) {
+    let now = Utc::now().timestamp();
+    let mut map = match vision_album_state().lock() {
+        Ok(g) => g,
+        Err(_) => return (true, vec![message_id]),
+    };
+    map.retain(|_, state| now - state.updated_at <= VISION_ALBUM_TTL_SECS);
+    let entry = map
+        .entry((chat_id, group_id.to_string()))
+        .or_default();
+    if !entry.message_ids.contains(&message_id) {
+        entry.message_ids.push(message_id);
+    }
+    let first = !entry.flagged;
+    entry.flagged = true;
+    entry.updated_at = now;
+    (first, entry.message_ids.clone())
+}
 
 fn is_vision_media_cached_clean(key: &str) -> bool {
     let cache = VISION_CLEAN_CACHE.get_or_init(|| Mutex::new(HashSet::new()));
@@ -9520,5 +9631,33 @@ mod tests {
         chat.ai_cat_nsfw = "normal".to_string();
         chat.custom_ai_whitelist_words = vec!["овервотч".to_string()];
         assert!(!evaluate_ai_verdict_with_chat_tuning(&nsfw_verdict, "в овервотч жесткий скин", &empty, false, false, 2, &chat));
+    }
+
+    #[test]
+    fn test_vision_album_is_flagged_and_collects_all_message_ids() {
+        let chat_id = -990001;
+        let group_id = "album_unit_test_1";
+        let (flagged, ids) = register_vision_album_message(chat_id, group_id, 10);
+        assert!(!flagged);
+        assert_eq!(ids, vec![10]);
+        let (flagged, ids) = register_vision_album_message(chat_id, group_id, 11);
+        assert!(!flagged);
+        assert_eq!(ids, vec![10, 11]);
+
+        let (first, ids) = mark_vision_album_violation(chat_id, group_id, 11);
+        assert!(first, "первый нарушитель должен запустить удаление альбома");
+        assert_eq!(ids, vec![10, 11]);
+
+        // Следующий кадр того же альбома приходит позже — он уже помечен.
+        let (flagged, ids) = register_vision_album_message(chat_id, group_id, 12);
+        assert!(flagged);
+        assert_eq!(ids, vec![10, 11, 12]);
+        let (first, _) = mark_vision_album_violation(chat_id, group_id, 12);
+        assert!(!first, "повторный кадр не должен запускать второе наказание");
+
+        // Другой альбом не затронут.
+        let (flagged, ids) = register_vision_album_message(chat_id, "album_unit_test_2", 20);
+        assert!(!flagged);
+        assert_eq!(ids, vec![20]);
     }
 }

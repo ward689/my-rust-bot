@@ -99,27 +99,135 @@ fn new_token(now_ms: i64) -> String {
 // Парсинг команды
 // ============================================================================
 
-/// Возвращает текст запроса после `/apex` / `/commander` / `/командир`.
+/// Снимает парные внешние кавычки: «…», “…”,”…“, „…“, "…", '…', `…`.
+/// Возвращает `(текст, были_ли_кавычки)`.
+fn strip_outer_quotes(text: &str) -> (&str, bool) {
+    let mut s = text.trim();
+    let mut stripped = false;
+    loop {
+        let mut chars = s.chars();
+        let Some(first) = chars.next() else { break };
+        let Some(last) = chars.next_back() else { break };
+        let paired = matches!(
+            (first, last),
+            ('"', '"')
+                | ('\'', '\'')
+                | ('`', '`')
+                | ('«', '»')
+                | ('“', '”')
+                | ('„', '“')
+                | ('„', '”')
+                | ('‘', '’')
+        );
+        if !paired || first.len_utf8() + last.len_utf8() > s.len() {
+            break;
+        }
+        s = s[first.len_utf8()..s.len() - last.len_utf8()].trim();
+        stripped = true;
+    }
+    (s, stripped)
+}
+
+fn looks_like_plain_apex(text: &str) -> bool {
+    matches!(
+        text.trim().to_lowercase().as_str(),
+        "апекс" | "apex" | "!апекс" | "!apex" | "апекс," | "apex,"
+    )
+}
+
+/// Убирает ведущие двоеточие/тире/запятую после триггера.
+fn clean_commander_args(rest: &str) -> String {
+    let mut s = rest.trim();
+    while let Some(first) = s.chars().next() {
+        if matches!(first, ':' | ',' | '—' | '–' | '-' | '!' | '.') {
+            s = s[first.len_utf8()..].trim_start();
+        } else {
+            break;
+        }
+    }
+    let (unquoted, _) = strip_outer_quotes(s);
+    unquoted.trim().to_string()
+}
+
+/// Возвращает текст запроса после `/apex`, `/commander`, `/командир`,
+/// а также без слэша: «апекс командер …», «апекс …», «apex …», «!апекс …».
+/// Понимает внешние кавычки: «апекс замьють @user», "апекс командер ...".
 /// `None` — это не команда Commander (в т.ч. `/apexfoo`, обычный текст).
 fn parse_commander_command(text: &str) -> Option<String> {
-    let trimmed = text.trim_start();
-    if !trimmed.starts_with('/') {
+    let (unquoted, _) = strip_outer_quotes(text);
+    let trimmed = unquoted.trim();
+    if trimmed.is_empty() {
         return None;
     }
-    let mut split = trimmed.splitn(2, char::is_whitespace);
-    let head = split.next()?.trim();
-    let rest = split.next().unwrap_or("").trim();
-    let name = head
-        .strip_prefix('/')?
-        .split('@')
-        .next()
-        .unwrap_or("")
-        .to_lowercase();
-    if matches!(name.as_str(), "apex" | "commander" | "командир") {
-        Some(rest.to_string())
-    } else {
-        None
+    if trimmed.starts_with('/') {
+        let mut split = trimmed.splitn(2, char::is_whitespace);
+        let head = split.next()?.trim();
+        let rest = split.next().unwrap_or("").trim();
+        let name = head
+            .strip_prefix('/')?
+            .split('@')
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
+        if matches!(name.as_str(), "apex" | "commander" | "командир") {
+            return Some(clean_commander_args(rest));
+        }
+        return None;
     }
+
+    // «апекс командер …» / «apex commander …» — приоритетный plain-триггер.
+    const CMDR_PREFIXES: &[&str] = &[
+        "апекс командер",
+        "апекс коммандер",
+        "апекс-командер",
+        "апекс командир",
+        "апекс commander",
+        "apex commander",
+        "apex командер",
+        "apex-commander",
+    ];
+    for prefix in CMDR_PREFIXES {
+        let plen = prefix.len();
+        if trimmed.len() >= plen
+            && trimmed.is_char_boundary(plen)
+            && trimmed[..plen].to_lowercase() == *prefix
+        {
+            let rest = &trimmed[plen..];
+            if rest.is_empty()
+                || rest
+                    .chars()
+                    .next()
+                    .map(|c| c.is_whitespace() || matches!(c, ':' | ',' | '—' | '–' | '!' | '.'))
+                    .unwrap_or(false)
+            {
+                return Some(clean_commander_args(rest));
+            }
+        }
+    }
+
+    // Просто «апекс …» / «apex …» / «!апекс …» — без слэша.
+    const PLAIN_PREFIXES: &[&str] = &[
+        "!апекс", "!apex", "апекс,", "apex,", "апекс:", "apex:", "апекс", "apex",
+    ];
+    for prefix in PLAIN_PREFIXES {
+        let plen = prefix.len();
+        if trimmed.len() >= plen
+            && trimmed.is_char_boundary(plen)
+            && trimmed[..plen].to_lowercase() == *prefix
+        {
+            let rest = &trimmed[plen..];
+            if rest.is_empty()
+                || rest
+                    .chars()
+                    .next()
+                    .map(|c| c.is_whitespace() || matches!(c, ':' | ',' | '—' | '–' | '!' | '.'))
+                    .unwrap_or(false)
+            {
+                return Some(clean_commander_args(rest));
+            }
+        }
+    }
+    None
 }
 
 fn is_help_alias(args: &str) -> bool {
@@ -132,7 +240,8 @@ fn is_help_alias(args: &str) -> bool {
 fn render_commander_help(is_group: bool) -> String {
     let mut s = String::from("🎯 <b>Apex Commander</b> — AI-управление чатом\n");
     s.push_str("━━━━━━━━━━━━━━━\n");
-    s.push_str("Напишите задачу обычными словами после <code>/apex</code> (также работают <code>/commander</code> и <code>/командир</code>).\n\n");
+    s.push_str("Напишите задачу обычными словами после <code>/apex</code> (также работают <code>/commander</code> и <code>/командир</code>).\n\
+    Можно без слэша: <code>апекс командер замьють @username на 2 часа</code> или просто <code>апекс замьють @username</code>. Понимаю и кавычки: <code>«апекс сделай анонс»</code>.\n\n");
     s.push_str("<b>Примеры:</b>\n");
     if is_group {
         s.push_str("• <code>/apex замьють @username на 2 часа</code>\n");
@@ -3013,9 +3122,25 @@ pub async fn handle_commander_command(
     http_client: &reqwest::Client,
     text: &str,
 ) -> bool {
-    let Some(args) = parse_commander_command(text) else {
+    let (unquoted, was_quoted) = strip_outer_quotes(text.trim());
+    let Some(args) = parse_commander_command(unquoted) else {
         return false;
     };
+    let slash_trigger = unquoted.trim_start().starts_with('/');
+    let plain_trigger = !slash_trigger;
+    let bare_apex = looks_like_plain_apex(unquoted);
+
+    // Старые текстовые команды «апекс мут @user», «апекс панель»,
+    // «апекс досье» и т.п. не перехватываем — они обрабатываются старым
+    // парсером. Но «апекс командер …», неизвестные запросы, просто «апекс»
+    // и варианты в кавычках идут в Apex Commander.
+    if plain_trigger
+        && !was_quoted
+        && !bare_apex
+        && crate::parser::parse_apex_command(unquoted).is_some()
+    {
+        return false;
+    }
     let Some(from) = msg.from.as_ref() else {
         // Команда без отправителя (например, пост канала) — не наша забота.
         return true;
@@ -3035,6 +3160,11 @@ pub async fn handle_commander_command(
         db.is_authorized(user_id).await || db.is_pm_authenticated(user_id).await
     };
     if !is_admin {
+        // Обычное «апекс …» от не-админа не должно получать админский отказ:
+        // пусть сообщение идёт по старому пути (шутки/старые команды).
+        if plain_trigger {
+            return false;
+        }
         let refusal = if is_group {
             "⛔ Apex Commander доступен только администраторам этого чата."
         } else {
@@ -3397,17 +3527,85 @@ mod tests {
             Some("тест\nвторая строка".to_string())
         );
         assert_eq!(parse_commander_command("/apex@bot"), Some(String::new()));
+        // Без слэша: «апекс командер …», просто «апекс …», с кавычками.
+        assert_eq!(
+            parse_commander_command("апекс командер замьють @spamer на 2 часа"),
+            Some("замьють @spamer на 2 часа".to_string())
+        );
+        assert_eq!(
+            parse_commander_command("Апекс Командер, сделай анонс про встречу"),
+            Some("сделай анонс про встречу".to_string())
+        );
+        assert_eq!(
+            parse_commander_command("apex commander покажи сводку"),
+            Some("покажи сводку".to_string())
+        );
+        assert_eq!(
+            parse_commander_command("апекс замьють @spamer на 2 часа"),
+            Some("замьють @spamer на 2 часа".to_string())
+        );
+        assert_eq!(
+            parse_commander_command("apex: покажи, что в Ашдоде"),
+            Some("покажи, что в Ашдоде".to_string())
+        );
+        assert_eq!(parse_commander_command("апекс"), Some(String::new()));
+        assert_eq!(parse_commander_command("«апекс»"), Some(String::new()));
+        assert_eq!(
+            parse_commander_command("«апекс командер запусти загадку 6 огоньков»"),
+            Some("запусти загадку 6 огоньков".to_string())
+        );
+        assert_eq!(
+            parse_commander_command("\"апекс замьють @x на час\""),
+            Some("замьють @x на час".to_string())
+        );
+        assert_eq!(
+            parse_commander_command("“apex commander, дай 100 коинов @x”"),
+            Some("дай 100 коинов @x".to_string())
+        );
+        assert_eq!(
+            parse_commander_command("апекс \"замьють @x\""),
+            Some("замьють @x".to_string())
+        );
     }
 
     #[test]
     fn ignores_non_commander_text() {
         assert_eq!(parse_commander_command("/apexfoo bar"), None);
         assert_eq!(parse_commander_command("/apex_command bar"), None);
-        assert_eq!(parse_commander_command("apex замьють"), None);
+        assert_eq!(parse_commander_command("апексный заменитель"), None);
+        assert_eq!(parse_commander_command("апекс-командерство"), None);
+        assert_eq!(parse_commander_command("apexfoo bar"), None);
         assert_eq!(parse_commander_command("/help"), None);
         assert_eq!(parse_commander_command("просто текст"), None);
+        assert_eq!(parse_commander_command("«просто текст»"), None);
         assert_eq!(parse_commander_command(""), None);
         assert_eq!(parse_commander_command("/"), None);
+    }
+
+    #[test]
+    fn plain_legacy_apex_commands_are_not_taken_by_commander() {
+        // Старые текстовые команды должны остаться старому парсеру.
+        for legacy in [
+            "апекс мут @user 10м",
+            "апекс бан @user",
+            "апекс панель",
+            "апекс досье @user",
+        ] {
+            assert!(
+                crate::parser::parse_apex_command(legacy).is_some(),
+                "legacy parser must recognise: {legacy}"
+            );
+            let (unquoted, was_quoted) = strip_outer_quotes(legacy);
+            let slash = unquoted.trim_start().starts_with('/');
+            let should_defer = !slash
+                && !was_quoted
+                && !looks_like_plain_apex(unquoted)
+                && crate::parser::parse_apex_command(unquoted).is_some();
+            assert!(should_defer, "commander must defer: {legacy}");
+        }
+        // «апекс командер …» старый парсер не знает → идёт Commander.
+        assert!(crate::parser::parse_apex_command("апекс командер мут @user 10м").is_none());
+        assert!(crate::parser::parse_apex_command("апекс замьють @user на 2 часа").is_none());
     }
 
     #[test]

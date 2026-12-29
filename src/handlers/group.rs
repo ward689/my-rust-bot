@@ -215,6 +215,9 @@ pub async fn handle_group_message(
 
     if let Some(from_user) = msg.from.as_ref() {
         if !from_user.is_bot {
+            // Память Apex AI Brain: последние сообщения чата (команды внутри
+            // record_message игнорируются).
+            crate::brain::record_message(&db, chat_id, from_user, raw_text).await;
             if crate::ai_accuracy::handle_ai_missed_command(&bot, &msg, &db, &cfg).await {
                 return Ok(());
             }
@@ -228,6 +231,33 @@ pub async fn handle_group_message(
                 return Ok(());
             }
             if crate::reputation::handle_thanks_command(&bot, &msg, &db, &cfg).await {
+                return Ok(());
+            }
+            if crate::commander::handle_commander_command(
+                &bot,
+                &msg,
+                &db,
+                &cfg,
+                &http_client,
+                raw_text,
+            )
+            .await
+            {
+                return Ok(());
+            }
+            if crate::apex_id::handle_apex_id_command(&bot, &msg, &db, &cfg, raw_text).await {
+                return Ok(());
+            }
+            if crate::brain::handle_brain_message(
+                &bot,
+                &msg,
+                &db,
+                &cfg,
+                &http_client,
+                raw_text,
+            )
+            .await
+            {
                 return Ok(());
             }
             crate::safelink::check_message_links(&bot, &msg, &db, &cfg).await;
@@ -2933,7 +2963,7 @@ pub fn render_start_short_text(name: &str) -> String {
 
 pub fn render_help_short_text() -> String {
     "💠 <b>Apex · помощь</b>\n\n\
-     <code>/start</code> · <code>/help</code> · <code>/profile</code> · <code>/event</code> · <code>/market</code> · <code>/thanks</code> · <code>/casino</code> · <code>/advent</code> · <code>/shop</code> · <code>/snowshop</code> · <code>/grinch</code> · <code>/santa</code> · <code>/game</code>\n\n\
+     <code>/start</code> · <code>/help</code> · <code>/brain</code> · <code>/profile</code> · <code>/event</code> · <code>/market</code> · <code>/thanks</code> · <code>/casino</code> · <code>/advent</code> · <code>/shop</code> · <code>/snowshop</code> · <code>/grinch</code> · <code>/santa</code> · <code>/game</code>\n\n\
      🌍 <b>Переводчик:</b> ответь на сообщение и напиши\n\
      <code>/tr ru</code> — русский · <code>/tr en</code> — English · <code>/tr he</code> — עברית.\n\
      Любой язык: <code>/tr fr</code>, <code>/tr de</code>, <code>/tr ar</code>… или название — <code>/tr French</code>.\n\
@@ -2986,11 +3016,19 @@ pub fn render_help_users_text() -> String {
     • Напиши боту в ЛС <code>/idea</code> — выбери тип: идея, баг, жалоба, другое.\n\
     • Можно сразу: <code>/idea текст</code> или <code>/bug описание</code>.\n\
     • Обращение увидит только владелец Apex и сможет ответить тебе в ЛС.</blockquote>\n\
+    <blockquote>🧠 <b>Apex AI Brain</b>\n\
+    • <code>/brain вопрос</code> · <code>/ai вопрос</code> · <code>/спроси вопрос</code> — умный помощник по чату.\n\
+    • Знает правила/FAQ, ближайшие события и дни рождения, цитаты, последние сообщения, маркет и команды.\n\
+    • Спроси «что нового в чате?», «какие события скоро?», «кто писал про …», «посоветуй фильм».\n\
+    • Можно ответить на сообщение Апекса или упомянуть бота — он продолжит диалог.</blockquote>\n\
     <blockquote>⭐ <b>Профиль, репутация, события и маркет</b>\n\
     • <code>/profile</code> (или <code>/профиль</code>) — уровень, статистика и достижения.\n\
     • <code>/thanks @user</code> или ответом на сообщение — сказать спасибо и поднять репутацию.\n\
     • <code>/event</code> — события и встречи чата: карточка с «Пойду / Может быть / Не смогу».\n\
     • <code>/market</code> — маркет зимних титулов за коины.</blockquote>\n\
+    <blockquote>🧠 <b>Apex AI Brain</b>\n\
+    • <code>/brain вопрос</code> или <code>/ai вопрос</code> — AI-помощник по чату: правила, события, цитаты, кто что писал, помощь и советы.\n\
+    • Можно ответить на сообщение Апекса или упомянуть бота — он продолжит разговор.</blockquote>\n\
     ⚡ <b>Экстренный вызов:</b> <code>!админ</code> или <code>/report</code> <i>(в reply)</i>".to_string()
 }
 
@@ -3014,9 +3052,12 @@ pub fn render_help_admins_text() -> String {
     • <code>+канал</code> / <code>-канал</code> / <code>/whitechannels</code> — белый список каналов\n\
     • 💡 <i>В ЛС боту: перешлите пост из канала — добавит с именем мгновенно!</i>\n\
     • <code>апекс реклама @user</code> / <code>снять</code> / <code>список</code></blockquote>\n\
-    <blockquote>🤖 <b>AI-инструменты (только в ЛС боту)</b>\n\
+    <blockquote>🤖 <b>AI-инструменты и управление</b>\n\
     • <code>/digest [chat_id|all]</code> — дайджест событий и модерации за сутки.\n\
     • <code>/ask вопрос</code> — вопрос по статистике и сводкам чата.\n\
+    • <code>/apex ...</code> — Apex Commander: AI-управление (мут, бан, анонс, загадка, сводка). В группе — только текущий чат, в ЛС — любой чат.\n\
+    • <code>/id ID</code> — Apex ID: открыть любого пользователя и выдать монеты/снежинки/титул/варн, замутить или забанить.\n\
+    • <code>/brain вопрос</code> — публичный Apex AI Brain (можно и в группе, и в ЛС).\n\
     • <code>/ai_missed [пометка]</code> — ответом на сообщение, которое ИИ пропустил.\n\
     • 🎂 <b>Дни рождения</b> — в панели администрации → «Участники» (только админы).</blockquote>\n\
     ⚡ <b>Пульт:</b> <code>/settings</code> · <code>апекс анонс [время] [текст]</code> · <code>апекс радио</code>".to_string()
@@ -3292,6 +3333,7 @@ pub fn build_group_admin_keyboard(
                     }
                     rows.push(vec![
                         InlineKeyboardButton::callback("🎂 Дни рождения", format!("admin_birthdays_{}", chat_id)),
+                        InlineKeyboardButton::callback("🪪 Apex ID", format!("apexid_open_{}", chat_id)),
                     ]);
                     let voice_btn = if is_voice_muted {
                         InlineKeyboardButton::callback("🔊 Разглушить войс", format!("admin_act_unmutevoice_{}", chat_id))

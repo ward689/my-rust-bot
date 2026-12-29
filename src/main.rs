@@ -1,9 +1,12 @@
 mod advent;
 mod admin_ai;
 mod ai_accuracy;
+mod apex_id;
 mod auto_delete;
+mod brain;
 mod birthdays;
 mod casino;
+mod commander;
 mod child_safety;
 mod config;
 mod ideas;
@@ -132,7 +135,10 @@ async fn async_main() {
         teloxide::types::BotCommand::new("start", "Старт"),
         teloxide::types::BotCommand::new("help", "Помощь"),
         teloxide::types::BotCommand::new("translate", "Переводчик"),
+        teloxide::types::BotCommand::new("brain", "AI Brain"),
         teloxide::types::BotCommand::new("profile", "Профиль"),
+        teloxide::types::BotCommand::new("apex", "Apex Commander"),
+        teloxide::types::BotCommand::new("id", "Apex ID"),
         teloxide::types::BotCommand::new("event", "События"),
         teloxide::types::BotCommand::new("market", "Маркет титулов"),
         teloxide::types::BotCommand::new("thanks", "Спасибо"),

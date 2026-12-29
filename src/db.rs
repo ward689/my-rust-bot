@@ -168,6 +168,7 @@ pub enum PendingAction {
         target_chat_id: i64,
         title_key: String,
     },
+    WaitingForApexIdTarget { target_chat_id: i64 },
     WaitingForIdeaText { category: String },
     WaitingForIdeaReply { idea_id: String },
 }
@@ -311,6 +312,16 @@ pub struct AiMissedExample {
     pub note: String,
     pub added_at: i64,
     pub added_by: u64,
+}
+
+/// Последнее сообщение чата для контекста Apex AI Brain.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BrainMessageEntry {
+    pub user_id: u64,
+    pub display_name: String,
+    pub username: Option<String>,
+    pub text: String,
+    pub timestamp: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -818,6 +829,8 @@ pub struct AppData {
     pub stats_active_today: HashMap<String, u32>,
     #[serde(default)]
     pub stats_day: String,
+    #[serde(default)]
+    pub brain_recent: HashMap<i64, Vec<BrainMessageEntry>>,
 }
 
 fn default_ai_mem_limit() -> usize {
@@ -977,6 +990,7 @@ impl Default for AppData {
             stats_warns_today: HashMap::new(),
             stats_active_today: HashMap::new(),
             stats_day: String::new(),
+            brain_recent: HashMap::new(),
         }
     }
 }

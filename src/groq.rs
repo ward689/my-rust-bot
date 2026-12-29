@@ -1318,6 +1318,76 @@ pub async fn ask_admin_question(
     }
 }
 
+/// Универсальный текстовый запрос к выбранному AI-провайдеру для
+/// Apex Commander и Apex AI Brain. Возвращает сырой текст модели.
+pub async fn ask_ai_text(
+    client: &reqwest::Client,
+    api_key: &str,
+    provider: &str,
+    local_model: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    temperature: f32,
+    max_tokens: u32,
+) -> Result<String, String> {
+    let messages = vec![
+        GroqMessage {
+            role: "system".to_string(),
+            content: system_prompt.to_string(),
+        },
+        GroqMessage {
+            role: "user".to_string(),
+            content: user_prompt.to_string(),
+        },
+    ];
+    let raw = if provider == "local_only" {
+        ollama_chat_completion(
+            client,
+            local_model,
+            messages,
+            None,
+            temperature,
+            max_tokens,
+            false,
+            false,
+        )
+        .await?
+    } else {
+        match chat_completion_with_fallback(
+            client,
+            api_key,
+            &["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"],
+            messages.clone(),
+            temperature,
+            max_tokens,
+        )
+        .await
+        {
+            Ok(out) => out,
+            Err(err) => {
+                log::debug!("AI text fallback to local: {}", err);
+                ollama_chat_completion(
+                    client,
+                    local_model,
+                    messages,
+                    None,
+                    temperature,
+                    max_tokens,
+                    false,
+                    true,
+                )
+                .await?
+            }
+        }
+    };
+    let cleaned = raw.trim().to_string();
+    if cleaned.is_empty() {
+        Err("Пустой ответ AI".to_string())
+    } else {
+        Ok(cleaned)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1186,6 +1186,12 @@ pub async fn handle_private_message(
                 )
                 .await;
             }
+            PendingAction::WaitingForApexIdTarget { target_chat_id } => {
+                return crate::apex_id::handle_pending_target(
+                    &bot, &msg, &db, &cfg, text, target_chat_id,
+                )
+                .await;
+            }
             PendingAction::WaitingForAiTestPhrase { target_chat_id } => {
                 let test_text = text.trim();
                 if test_text.is_empty() {
@@ -1312,6 +1318,23 @@ pub async fn handle_private_message(
 
     // Админские AI-команды: /digest и /ask — только в ЛС и только для админов.
     if crate::admin_ai::handle_private_admin_command(&bot, &msg, &db, &cfg, &http_client, text).await {
+        return Ok(());
+    }
+    if crate::commander::handle_commander_command(
+        &bot, &msg, &db, &cfg, &http_client, text,
+    )
+    .await
+    {
+        return Ok(());
+    }
+    if crate::apex_id::handle_apex_id_command(&bot, &msg, &db, &cfg, text).await {
+        return Ok(());
+    }
+    if crate::brain::handle_brain_message(
+        &bot, &msg, &db, &cfg, &http_client, text,
+    )
+    .await
+    {
         return Ok(());
     }
     // Публичные ЛС-команды: профиль и маркет.
@@ -1644,6 +1667,9 @@ pub async fn handle_private_message(
             ├ 🔒 <code>/lock</code> — блокировка пульта до нового ввода пароля\n\
             ├ 📊 <code>/digest [chat_id|all]</code> — AI-дайджест за сутки\n\
             ├ 🤖 <code>/ask вопрос</code> — AI-ассистент по статистике и модерации\n\
+            ├ ⚡ <code>/apex ...</code> — Apex Commander: AI-управление чатами\n\
+            ├ 🪪 <code>/id ID</code> — Apex ID: карточка и санкции/награды\n\
+            ├ 🧠 <code>/brain вопрос</code> — Apex AI Brain\n\
             ├ 👤 <code>/profile</code> и <code>/market</code> — профиль и маркет\n\
             ╰ 📢 <code>/broadcast [текст]</code> — рассылка во все чаты сети";
         let _ = bot.send_message_auto(msg.chat.id, help_text).parse_mode(ParseMode::Html).await;

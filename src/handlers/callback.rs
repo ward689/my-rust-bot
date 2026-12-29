@@ -302,6 +302,18 @@ pub async fn handle_callback_query(
         return Ok(());
     }
 
+    if data.starts_with("cmdr_")
+        && crate::commander::handle_callback(&bot, &q, &db, &cfg, &http_client, &data).await
+    {
+        return Ok(());
+    }
+
+    if data.starts_with("apexid_")
+        && crate::apex_id::handle_callback(&bot, &q, &db, &cfg, &data).await
+    {
+        return Ok(());
+    }
+
     // ⚠️ Двухшаговое подтверждение опасных действий админ-панели.
     if let Some(rest) = data.strip_prefix("admin_confirm_req_") {
         if let Some((action, cid_s)) = rest.split_once('_') {
